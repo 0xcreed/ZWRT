@@ -119,6 +119,7 @@ struct ab_runtime {
 	void                  *tmp_map;
 	size_t                 tmp_size;
 	time_t                 tmp_mtime;
+	time_t                 last_tmp_check;
 	uint64_t               local_queries;
 	uint64_t               local_ab_hits;
 	uint64_t               local_direct_hits;
@@ -507,6 +508,45 @@ static void ab_runtime_close(struct ab_runtime *ab)
 	}
 }
 
+static void ab_runtime_sync_tmp_file(struct ab_runtime *ab)
+{
+	struct stat st;
+	ab->last_tmp_check = time(NULL);
+	if (stat(FP_TMP_ADBLOCK_BIN, &st) == 0 && st.st_size >= (off_t)sizeof(struct fp_ab_header)) {
+		if (ab->tmp_fd < 0 || st.st_mtime != ab->tmp_mtime || (size_t)st.st_size != ab->tmp_size) {
+			ab_runtime_close_tmp(ab);
+			int fd = open(FP_TMP_ADBLOCK_BIN, O_RDONLY);
+			if (fd >= 0) {
+				set_cloexec(fd);
+				size_t map_sz = (size_t)st.st_size;
+				void *m = mmap(NULL, map_sz, PROT_READ, MAP_SHARED, fd, 0);
+				if (m != MAP_FAILED) {
+					struct fp_ab_header th;
+					memcpy(&th, m, sizeof(th));
+					uint64_t bcnt = (uint64_t)th.bucket_mask + 1ULL;
+					uint64_t payload = bcnt * sizeof(struct fp_ab_bucket) + (uint64_t)th.pool_bytes;
+					if (th.magic == FP_AB_MAGIC && th.version == FP_AB_VERSION &&
+					    (bcnt & (bcnt - 1ULL)) == 0ULL && bcnt >= 16ULL && bcnt <= (1ULL << 20) &&
+					    sizeof(th) + payload <= (uint64_t)map_sz &&
+					    fp_crc32_update(0U, (const uint8_t *)m + sizeof(th), (size_t)payload) == th.crc32) {
+						ab->tmp_fd = fd;
+						ab->tmp_map = m;
+						ab->tmp_size = map_sz;
+						ab->tmp_mtime = st.st_mtime;
+					} else {
+						munmap(m, map_sz);
+						close(fd);
+					}
+				} else {
+					close(fd);
+				}
+			}
+		}
+	} else if (ab->tmp_fd >= 0) {
+		ab_runtime_close_tmp(ab);
+	}
+}
+
 static void ab_runtime_refresh(struct ab_runtime *ab, const struct config *c)
 {
 	if (c->seddr_enabled && !ab->has_seddr) {
@@ -527,27 +567,22 @@ static void ab_runtime_refresh(struct ab_runtime *ab, const struct config *c)
 		ab->has_seddr = 0;
 	}
 
-	struct stat st;
-	if (stat(FP_TMP_ADBLOCK_BIN, &st) == 0 && st.st_size >= (off_t)sizeof(struct fp_ab_header)) {
-		if (ab->tmp_fd < 0 || st.st_mtime != ab->tmp_mtime || (size_t)st.st_size != ab->tmp_size) {
-			ab_runtime_close_tmp(ab);
-			int fd = open(FP_TMP_ADBLOCK_BIN, O_RDONLY);
-			if (fd >= 0) {
-				set_cloexec(fd);
-				void *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
-				if (m != MAP_FAILED) {
-					ab->tmp_fd = fd;
-					ab->tmp_map = m;
-					ab->tmp_size = (size_t)st.st_size;
-					ab->tmp_mtime = st.st_mtime;
-				} else {
-					close(fd);
-				}
-			}
-		}
-	} else if (ab->tmp_fd >= 0) {
-		ab_runtime_close_tmp(ab);
+	ab_runtime_sync_tmp_file(ab);
+}
+
+static void ab_runtime_maybe_refresh_tmp(struct ab_runtime *ab, const struct config *c)
+{
+	if (!ab || !c->adblock_enabled)
+		return;
+	if (ab->has_seddr) {
+		const volatile struct fp_seddr_ctrl *ctrl =
+			(const volatile struct fp_seddr_ctrl *)((const volatile uint8_t *)ab->seddr.base + FP_SEDDR_CTRL_OFFSET);
+		if (ctrl->magic == FP_SEDDR_CTRL_MAGIC && ctrl->active_bank <= 2U)
+			return;
 	}
+	time_t now = time(NULL);
+	if (now - ab->last_tmp_check >= 5)
+		ab_runtime_sync_tmp_file(ab);
 }
 
 static void ab_telemetry_bump(struct ab_runtime *ab, int is_ab_hit, int is_direct,
@@ -687,15 +722,24 @@ static int parse_question(const unsigned char *b, size_t n, char host[254],
 
 static size_t synth_servfail(const unsigned char *q, size_t n, unsigned char *r, size_t rcap)
 {
-	if (n < 12)
+	if (n < 12 || rcap < 12)
 		return 0;
-	if (n > rcap)
-		n = rcap;
-	memcpy(r, q, n);
+	char dummy_host[254];
+	size_t qend = 0;
+	if (parse_question(q, n, dummy_host, NULL, &qend) == 0 && qend <= rcap) {
+		memcpy(r, q, qend);
+		r[2] = (unsigned char)((q[2] & 0x79U) | 0x80U);
+		r[3] = (unsigned char)(0x82U | (q[3] & 0x10U)); /* RA=1, preserve CD, SERVFAIL */
+		r[4] = 0;
+		r[5] = 1;
+		memset(r + 6, 0, 6);
+		return qend;
+	}
+	memcpy(r, q, 12);
 	r[2] = (unsigned char)((q[2] & 0x79U) | 0x80U);
-	r[3] = 0x82U; /* RA=1, RCODE=2 (SERVFAIL) */
-	memset(r + 6, 0, 6);
-	return n;
+	r[3] = (unsigned char)(0x82U | (q[3] & 0x10U));
+	memset(r + 4, 0, 8);
+	return 12;
 }
 
 /* RFC 2308 / RFC 8020 compliant NODATA (NOERROR, ANCOUNT=0) for AAAA/HTTPS filter */
@@ -705,7 +749,7 @@ static size_t synth_nodata(const unsigned char *q, size_t qend, unsigned char *r
 		return 0;
 	memcpy(r, q, qend);
 	r[2] = (unsigned char)((q[2] & 0x79U) | 0x80U); /* QR=1, preserve RD/OPCODE */
-	r[3] = 0x80U; /* RA=1, RCODE=0 (NOERROR) */
+	r[3] = (unsigned char)(0x80U | (q[3] & 0x10U)); /* RA=1, preserve CD, NOERROR */
 	r[4] = 0;
 	r[5] = 1; /* QDCOUNT=1 */
 	memset(r + 6, 0, 6); /* AN=0, NS=0, AR=0 */
@@ -721,7 +765,7 @@ static size_t synth_adblock_reply(const struct config *c, const unsigned char *q
 	if (!c->adblock_zero_ip) {
 		memcpy(r, q, qend);
 		r[2] = (unsigned char)((q[2] & 0x79U) | 0x80U);
-		r[3] = 0x83U; /* RA=1, RCODE=3 (NXDOMAIN) */
+		r[3] = (unsigned char)(0x83U | (q[3] & 0x10U)); /* RA=1, preserve CD, NXDOMAIN */
 		r[4] = 0;
 		r[5] = 1;
 		memset(r + 6, 0, 6);
@@ -738,7 +782,7 @@ static size_t synth_adblock_reply(const struct config *c, const unsigned char *q
 
 	memcpy(r, q, qend);
 	r[2] = (unsigned char)((q[2] & 0x79U) | 0x80U);
-	r[3] = 0x80U; /* RA=1, NOERROR */
+	r[3] = (unsigned char)(0x80U | (q[3] & 0x10U)); /* RA=1, preserve CD, NOERROR */
 	r[4] = 0;
 	r[5] = 1;
 	r[6] = 0;
@@ -1242,8 +1286,8 @@ static ssize_t exchange_ep(const struct endpoint *target, int tcp,
 	return n;
 }
 
-static ssize_t resolve_blocking_query(const struct config *c, const struct ab_runtime *ab,
-				      int tcp, const unsigned char *q, size_t qlen,
+static ssize_t resolve_blocking_query(const struct config *c, struct ab_runtime *ab,
+				      int tcp, int bump_stats, const unsigned char *q, size_t qlen,
 				      unsigned char *r, size_t rcap)
 {
 	char host[254], response_host[254];
@@ -1252,8 +1296,11 @@ static ssize_t resolve_blocking_query(const struct config *c, const struct ab_ru
 	if (qlen < 12 || (q[2] & 0x80))
 		return -1;
 
+	ab_runtime_maybe_refresh_tmp(ab, c);
 	int parsed = (parse_question(q, qlen, host, &qtype, &qend) == 0);
 	if (parsed && ab && ab_check_domain(ab, c, host)) {
+		if (bump_stats)
+			ab_telemetry_bump(ab, 1, 0, 0, host);
 		size_t sn = synth_adblock_reply(c, q, qend, qtype, r, rcap);
 		return sn > 0 ? (ssize_t)sn : -1;
 	}
@@ -1261,9 +1308,14 @@ static ssize_t resolve_blocking_query(const struct config *c, const struct ab_ru
 	int direct = parsed && matches_direct(c, host);
 	if (parsed && c->aaaa_filter && !direct && !matches_builtin_aaaa_keep(host) &&
 	    (qtype == 28U || qtype == 64U || qtype == 65U)) {
+		if (bump_stats)
+			ab_telemetry_bump(ab, 0, 0, 1, NULL);
 		size_t sn = synth_nodata(q, qend, r, rcap);
 		return sn > 0 ? (ssize_t)sn : -1;
 	}
+
+	if (bump_stats && ab)
+		ab_telemetry_bump(ab, 0, direct, 0, NULL);
 
 	const struct endpoint *upstream = direct ? &c->direct : &c->upstream;
 	ssize_t n = exchange_ep(upstream, tcp, q, qlen, r, rcap);
@@ -1304,24 +1356,34 @@ static void on_hup_sig(int sig)
 	g_reload_req = 1;
 }
 
-static void tcp_fallback_udp_worker(const struct config *c, const struct ab_runtime *ab,
+static void tcp_fallback_udp_worker(const struct config *c, struct ab_runtime *ab,
 				    int udp_listen_fd, const unsigned char *q, size_t qlen,
 				    const struct sockaddr_in *client, socklen_t cl)
 {
 	unsigned char *r = malloc(DNS_MAX_MSG);
 	if (!r)
 		return;
-	ssize_t n = resolve_blocking_query(c, ab, 1, q, qlen, r, DNS_MAX_MSG);
+	ssize_t n = resolve_blocking_query(c, ab, 1, 0, q, qlen, r, DNS_MAX_MSG);
 	if (n < 0)
 		n = (ssize_t)synth_servfail(q, qlen, r, DNS_MAX_MSG);
 	if (n > 0) {
 		if (n > UDP_BUF_SIZE) {
-			n = (ssize_t)qlen;
-			if (n <= UDP_BUF_SIZE) {
-				memcpy(r, q, (size_t)n);
-				r[2] |= 0x82U;
-				r[3] = (unsigned char)(r[3] & 0xf0U);
+			char dummy_host[254];
+			size_t qend = 0;
+			if (parse_question(q, qlen, dummy_host, NULL, &qend) == 0 && qend <= UDP_BUF_SIZE) {
+				memcpy(r, q, qend);
+				r[2] = (unsigned char)((q[2] & 0x79U) | 0x82U); /* QR=1, TC=1 */
+				r[3] = (unsigned char)(0x80U | (q[3] & 0x10U));
+				r[4] = 0;
+				r[5] = 1;
 				memset(r + 6, 0, 6);
+				n = (ssize_t)qend;
+			} else {
+				memcpy(r, q, 12);
+				r[2] = (unsigned char)((q[2] & 0x79U) | 0x82U);
+				r[3] = (unsigned char)(0x80U | (q[3] & 0x10U));
+				memset(r + 4, 0, 8);
+				n = 12;
 			}
 		}
 		(void)sendto(udp_listen_fd, r, (size_t)n, MSG_NOSIGNAL, (const struct sockaddr *)client, cl);
@@ -1329,7 +1391,7 @@ static void tcp_fallback_udp_worker(const struct config *c, const struct ab_runt
 	free(r);
 }
 
-static void tcp_stream_worker(const struct config *c, const struct ab_runtime *ab, int s)
+static void tcp_stream_worker(const struct config *c, struct ab_runtime *ab, int s)
 {
 	unsigned char *q = malloc(DNS_MAX_MSG);
 	unsigned char *r = malloc(DNS_MAX_MSG);
@@ -1347,7 +1409,7 @@ static void tcp_stream_worker(const struct config *c, const struct ab_runtime *a
 		size_t len = be16(prefix);
 		if (len < 12 || full_io(s, q, len, 0))
 			break;
-		ssize_t n = resolve_blocking_query(c, ab, 1, q, len, r, DNS_MAX_MSG);
+		ssize_t n = resolve_blocking_query(c, ab, 1, 1, q, len, r, DNS_MAX_MSG);
 		if (n < 0)
 			n = (ssize_t)synth_servfail(q, len, r, DNS_MAX_MSG);
 		if (n <= 0)
@@ -1573,6 +1635,7 @@ int main(int argc, char **argv)
 			ab_runtime_refresh(&ab, c);
 		}
 
+		ab_runtime_maybe_refresh_tmp(&ab, c);
 		reap_children(children);
 
 		/* Expire timed-out in-flight UDP transactions */
@@ -1637,10 +1700,22 @@ int main(int argc, char **argv)
 			}
 
 			uint16_t r_txid = be16(rep_buf);
+			if (r_txid != tx->up_txid || !(rep_buf[2] & 0x80U))
+				continue;
+
+			/* Header-only upstream error reply (e.g. QDCOUNT=0 SERVFAIL/REFUSED/FORMERR) */
+			if (be16(rep_buf + 4) == 0 && (rep_buf[3] & 0x0fU) != 0U) {
+				size_t slen = synth_servfail(tx->qbuf, tx->qlen, rep_buf, UDP_BUF_SIZE);
+				if (slen > 0)
+					(void)sendto(udp, rep_buf, slen, MSG_NOSIGNAL,
+						     (struct sockaddr *)&tx->client_addr, tx->client_len);
+				udp_tx_close(tx);
+				continue;
+			}
+
 			char r_host[254];
-			if (r_txid != tx->up_txid || !(rep_buf[2] & 0x80U) ||
-			    (tx->qname[0] && (parse_question(rep_buf, (size_t)rn, r_host, NULL, NULL) != 0 ||
-					      strcmp(r_host, tx->qname) != 0)))
+			if (tx->qname[0] && (parse_question(rep_buf, (size_t)rn, r_host, NULL, NULL) != 0 ||
+					     strcmp(r_host, tx->qname) != 0))
 				continue;
 
 			/* Restore client's original transaction ID */

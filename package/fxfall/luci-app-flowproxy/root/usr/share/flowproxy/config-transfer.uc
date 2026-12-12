@@ -208,7 +208,7 @@ function stage(work) {
 				check(type(item) == 'string' && length(item) <= 4096 && index(item, '\x00') < 0 && !match(item, /[[:cntrl:]]/), 'Invalid option value: ' + key);
 		}
 		if (section.type == 'tcp_rule' || section.type == 'udp_rule') {
-			check(section.options.action == null || section.options.action in ['return', 'accept', 'drop'], 'Unsupported rule action');
+			check(section.options.action == null || section.options.action in ['return', 'accept', 'drop', 'proxy'], 'Unsupported rule action');
 			check(section.options.match_type == null || section.options.match_type in ['src_mac', 'src_ip', 'dst_ip', 'src_ip6', 'dst_ip6', 'src_port', 'dst_port', 'custom'], 'Unsupported match type');
 			if (section.options.match_value != null) validate_expression(section.options.match_value);
 		}

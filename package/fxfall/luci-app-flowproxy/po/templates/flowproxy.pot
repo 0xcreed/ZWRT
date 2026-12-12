@@ -444,6 +444,9 @@ msgstr ""
 msgid "Invalid AdBlock subscription URL."
 msgstr ""
 
+msgid "Invalid HTTP/HTTPS download URL."
+msgstr ""
+
 msgid "Invalid IPv4 address or CIDR"
 msgstr ""
 
@@ -552,6 +555,9 @@ msgstr ""
 msgid "Null IP (0.0.0.0 for A / :: for AAAA)"
 msgstr ""
 
+msgid "Online sync"
+msgstr ""
+
 msgid "Optional mirror prefix applied strictly to github.com and raw.githubusercontent.com rule downloads (Apple, Chnroute, AdBlock)."
 msgstr ""
 
@@ -568,6 +574,9 @@ msgid "Pick LAN Devices"
 msgstr ""
 
 msgid "Pick from online LAN devices..."
+msgstr ""
+
+msgid "Please set both File Path and Download URL first."
 msgstr ""
 
 msgid "Please set download_url first"

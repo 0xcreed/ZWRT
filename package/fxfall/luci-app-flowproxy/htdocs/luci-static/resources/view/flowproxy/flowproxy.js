@@ -74,6 +74,11 @@ function makeBadge(tone, text) {
     return E('span', { 'class': 'fp-badge fp-badge-' + tone }, [ text ]);
 }
 
+function isValidHttpUrl(value) {
+    var s = String(value || '').trim();
+    return s.length > 0 && s.length <= 512 && /^https?:\/\/[A-Za-z0-9._~:\/?#\[\]@!$&()*+,;=%-]+$/.test(s);
+}
+
 function collectLocalIp4Cidrs(ifaces, devices) {
     var allCidrs = [], ownIps = [];
     var pushAddr = function(raw) {
@@ -126,7 +131,7 @@ return view.extend({
             { rex: /\b(table|chain|set|elements|type|flags|hook|priority|policy)\b/g, cls: 'keyword' },
             { rex: /\b(ip|ip6|tcp|udp|ether|meta|nfproto|l4proto|ct|fib|dnat)\b/g, cls: 'proto' },
             { rex: /\b(saddr|daddr|sport|dport|mark|iifname|status|maxseg)\b/g, cls: 'match' },
-            { rex: /\b(return|accept|drop|reject|counter|redirect|jump)\b/g, cls: 'action' },
+            { rex: /\b(return|accept|drop|reject|counter|redirect|jump|goto)\b/g, cls: 'action' },
             { rex: /@[\w_]+/g, cls: 'variable' },
             { rex: /\{|\}/g, cls: 'bracket' }
         ];
@@ -671,7 +676,10 @@ return view.extend({
 
         o = s.taboption('settings', form.ListValue, 'interface', _('Proxy server interface'));
         o.value('auto', _('Auto detect'));
-        devices.forEach(function(d) { o.value(d.getName(), d.getName()); });
+        devices.forEach(function(d) {
+            if (d && d.getName && d.getName() !== 'lo')
+                o.value(d.getName(), d.getName());
+        });
         o.default = 'auto'; o.rmempty = false;
 
         o = s.taboption('settings', form.ListValue, 'ipv6_mode', _('IPv6 strategy & NPU fastpath'));
@@ -696,8 +704,7 @@ return view.extend({
         o.inputtitle = _('Pick from online LAN devices...');
         o.inputstyle = 'action';
         o.onclick = function() {
-            var modeOpt = m.lookupOption('lan_filter_mode', 'global')[0];
-            var curMode = modeOpt ? modeOpt.formvalue('global') : uci.get('flowproxy', 'global', 'lan_filter_mode');
+            var curMode = s.formvalue('global', 'lan_filter_mode') || uci.get('flowproxy', 'global', 'lan_filter_mode');
             var defTarget = (curMode === 'whitelist') ? 'proxy_src_mac:mac' : 'no_proxy_src_mac:mac';
             return self.openLanHostPicker(m, defTarget);
         };
@@ -750,9 +757,16 @@ return view.extend({
                 return failSave(_('Use up to five HTTPS probe URLs without credentials or whitespace.'));
             }
 
-            if (!values('adblock_urls').every(function(value) {
-                return String(value).length <= 512 && /^https?:\/\/[A-Za-z0-9._~:\/?#\[\]@!$&()*+,;=%-]+$/.test(value);
-            })) return failSave(_('Invalid AdBlock subscription URL.'));
+            if (!values('adblock_urls').every(isValidHttpUrl))
+                return failSave(_('Invalid AdBlock subscription URL.'));
+
+            var urlKeys = ['github_proxy', 'apple_ip_url', 'microsoft_ip_url'];
+            for (var ui_idx = 0; ui_idx < urlKeys.length; ui_idx++) {
+                var rawU = s.formvalue('global', urlKeys[ui_idx]);
+                if (rawU == null) rawU = uci.get('flowproxy', 'global', urlKeys[ui_idx]);
+                if (rawU && String(rawU).trim() !== '' && !isValidHttpUrl(rawU))
+                    return failSave(_('Invalid HTTP/HTTPS download URL.'));
+            }
 
             var rtTable = s.formvalue('global', 'routing_table') || uci.get('flowproxy', 'global', 'routing_table') || '888';
             if (['0', '253', '254', '255'].indexOf(String(rtTable).trim()) !== -1) {
@@ -807,12 +821,17 @@ return view.extend({
         // =====================================================================
         // 2. Pre-routing Tab (Custom URLs + GitHub Mirror + Domain Direct)
         // =====================================================================
+        var validateOptionalUrl = function(sid, val) {
+            return (!val || String(val).trim() === '' || isValidHttpUrl(val)) ? true : _('Invalid HTTP/HTTPS download URL.');
+        };
+
         o = s.taboption('policy', form.Value, 'github_proxy', _('GitHub mirror acceleration prefix'));
         o.placeholder = 'https://ghfast.top';
         o.description = _('Optional mirror prefix applied strictly to github.com and raw.githubusercontent.com rule downloads (Apple, Chnroute, AdBlock).');
         o.value('', _('Direct connection (disabled)'));
         o.value('https://ghfast.top', 'https://ghfast.top');
         o.value('https://gh-proxy.com', 'https://gh-proxy.com');
+        o.validate = validateOptionalUrl;
 
         o = s.taboption('policy', form.Flag, 'apple_ip_direct_enabled', _('Direct Apple service IP ranges'));
         o.rmempty = false;
@@ -822,6 +841,7 @@ return view.extend({
         o.depends('apple_ip_direct_enabled', '1');
         o.placeholder = 'https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Apple/Apple.list';
         o.description = _('Leave empty to use the default Apple feed, or specify any custom Clash .list / plain CIDR URL.');
+        o.validate = validateOptionalUrl;
 
         o = s.taboption('policy', form.Flag, 'microsoft_ip_direct_enabled', _('Direct Microsoft service IP ranges (Microsoft 365)'));
         o.rmempty = false;
@@ -831,6 +851,7 @@ return view.extend({
         o.depends('microsoft_ip_direct_enabled', '1');
         o.placeholder = _('Default: Official endpoints.office.com (Worldwide + China JSON)');
         o.description = _('Leave empty to query official Microsoft 365 JSON endpoints, or enter a custom JSON / Clash .list / CIDR URL.');
+        o.validate = validateOptionalUrl;
 
         o = s.taboption('policy', form.DummyValue, '_service_ip_status', _('Service IP rules'));
         o.rawhtml = true;
@@ -1029,7 +1050,7 @@ return view.extend({
 
             ss.option(form.Flag, 'counter', _('Counter')).width = '8%';
             o = ss.option(form.ListValue, 'action', _('Action'));
-            o.value('return', 'return'); o.value('accept', 'accept'); o.value('drop', 'drop');
+            o.value('return', 'return'); o.value('proxy', 'proxy'); o.value('accept', 'accept'); o.value('drop', 'drop');
             o.default = 'return'; o.width = '12%';
         };
 
@@ -1110,15 +1131,16 @@ return view.extend({
             stOpt.rawhtml = true;
             stOpt.cfgvalue = function() { return '<div id="list-status-' + secId + '">-</div>'; };
 
+            urlOpt.validate = validateOptionalUrl;
+
             var btnOpt = sc.subsection.option(form.Button, '_dl_' + secId, _('Update Chnroute'));
             btnOpt.inputtitle = _('Update now');
             btnOpt.inputstyle = 'apply';
             btnOpt.onclick = function(ev, sid) {
-                var uo = m.lookupOption('download_url', sid)[0];
-                var url = uo ? uo.formvalue(sid) : uci.get('flowproxy', sid, 'download_url');
-                var po = m.lookupOption('file_path', sid)[0];
-                var path = (po ? po.formvalue(sid) : uci.get('flowproxy', sid, 'file_path')) || defaultPath;
+                var url = urlOpt.formvalue(sid) || uci.get('flowproxy', sid, 'download_url');
+                var path = fpOpt.formvalue(sid) || uci.get('flowproxy', sid, 'file_path') || defaultPath;
                 if (!url) { ui.addNotification(null, E('p', _('Please set download_url first')), 'error'); return; }
+                if (!isValidHttpUrl(url)) { ui.addNotification(null, E('p', _('Invalid HTTP/HTTPS download URL.')), 'error'); return; }
                 return self.runAsyncUpdateModal(m, secId, url, path, _('Downloading, validating and reloading @%s...').format(secId));
             };
         };
@@ -1148,8 +1170,36 @@ return view.extend({
         o.value('inet_service', 'Port/Service');
         o.default = 'ipv4_addr';
         sg.subsection.option(form.DynamicList, 'elements', _('Elements'));
-        sg.subsection.option(form.Value, 'file_path', _('File Path')).placeholder = '/etc/flowproxy/custom.txt';
-        sg.subsection.option(form.Value, 'download_url', _('Download URL')).placeholder = 'https://...';
+        var cFpOpt = sg.subsection.option(form.Value, 'file_path', _('File Path'));
+        cFpOpt.placeholder = '/etc/flowproxy/custom.txt';
+        var cUrlOpt = sg.subsection.option(form.Value, 'download_url', _('Download URL'));
+        cUrlOpt.placeholder = 'https://...';
+        cUrlOpt.validate = validateOptionalUrl;
+        var cAuOpt = sg.subsection.option(form.Flag, 'auto_update', _('Automatic scheduled update'));
+        cAuOpt.default = '0'; cAuOpt.modalonly = true;
+        var cIvOpt = sg.subsection.option(form.ListValue, 'update_interval', _('Update interval'));
+        cIvOpt.value('24', _('Daily (every 24 hours)'));
+        cIvOpt.value('72', _('Every 3 days (72 hours)'));
+        cIvOpt.value('168', _('Weekly (every 7 days)'));
+        cIvOpt.value('720', _('Monthly (every 30 days)'));
+        cIvOpt.default = '168'; cIvOpt.modalonly = true;
+        cIvOpt.depends('auto_update', '1');
+        var cDlOpt = sg.subsection.option(form.Button, '_dl_custom', _('Online sync'));
+        cDlOpt.inputtitle = _('Update now');
+        cDlOpt.inputstyle = 'apply';
+        cDlOpt.onclick = function(ev, sid) {
+            var url = cUrlOpt.formvalue(sid) || uci.get('flowproxy', sid, 'download_url');
+            var path = cFpOpt.formvalue(sid) || uci.get('flowproxy', sid, 'file_path');
+            if (!url || !path) {
+                ui.addNotification(null, E('p', _('Please set both File Path and Download URL first.')), 'error');
+                return;
+            }
+            if (!isValidHttpUrl(url)) {
+                ui.addNotification(null, E('p', _('Invalid HTTP/HTTPS download URL.')), 'error');
+                return;
+            }
+            return self.runAsyncUpdateModal(m, sid, url, path, _('Downloading, validating and reloading @%s...').format(sid));
+        };
 
         // =====================================================================
         // 5. AdBlock Tab (Zero-Linux-RAM SE-DDR O(1) Hash Engine)

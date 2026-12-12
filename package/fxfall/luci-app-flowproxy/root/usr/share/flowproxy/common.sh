@@ -14,6 +14,7 @@ STATE_FILE="/var/run/flowproxy.running"
 DEGRADED_FILE="/var/run/flowproxy.degraded"
 PAUSE_REASON_FILE="/tmp/flowproxy/guard-paused"
 HEALTH_JSON_FILE="/tmp/flowproxy/health.json"
+ADBLOCK_SIG_FILE="/tmp/flowproxy/adblock.sig"
 GEN_FILE="/var/run/flowproxy.gen"
 MARK_FILE="/var/run/flowproxy.mark"
 SYSCTL_STATE_FILE="/var/run/flowproxy.sysctl.state"
@@ -76,7 +77,10 @@ log_msg() {
 }
 
 _exec_clean_fd() {
-	"$@" 8>&- 9>&-
+	(
+		exec 8>&- 9>&- 1000>&- 2>/dev/null || true
+		"$@"
+	)
 }
 
 normalize_mark() {
@@ -448,7 +452,9 @@ resolve_proxy_iface() {
 	if [ "$conf_iface" = "auto" ]; then
 		resolved=$(detect_iface_by_ip "$proxy_ip" || true)
 		if [ -z "$resolved" ]; then
-			log_msg warn "Unable to auto-detect interface for ${proxy_ip:-empty}, falling back to br-lan"
+			if [ -n "$proxy_ip" ] && [ "${FLOWPROXY_PREVIEW:-0}" != "1" ]; then
+				log_msg warn "Unable to auto-detect interface for $proxy_ip, falling back to br-lan"
+			fi
 			resolved="br-lan"
 		fi
 	else
@@ -456,6 +462,52 @@ resolve_proxy_iface() {
 	fi
 
 	resolve_master_iface "$resolved"
+}
+
+resolve_neighbor_mac() {
+	local tip
+	tip=$(fp_strip_v6_zone "${1:-}")
+	local iface="${2:-}"
+	[ -n "$tip" ] || return 1
+
+	local mac=""
+	if [ -r /proc/net/arp ]; then
+		mac=$(awk -v tip="$tip" -v ifc="$iface" '
+			NR > 1 && $1 == tip && $3 != "0x0" && tolower($4) != "00:00:00:00:00:00" {
+				if (ifc == "" || $6 == ifc) {
+					print tolower($4)
+					exit
+				}
+			}
+		' /proc/net/arp 2>/dev/null || true)
+	fi
+
+	if [ -z "$mac" ]; then
+		if [ -n "$iface" ]; then
+			mac=$(ip neigh show to "$tip" dev "$iface" 2>/dev/null | awk '
+				{
+					for (i = 1; i < NF; i++) {
+						if ($i == "lladdr") { print tolower($(i + 1)); exit }
+					}
+				}' || true)
+		else
+			mac=$(ip neigh show to "$tip" 2>/dev/null | awk '
+				{
+					for (i = 1; i < NF; i++) {
+						if ($i == "lladdr") { print tolower($(i + 1)); exit }
+					}
+				}' || true)
+		fi
+	fi
+
+	case "$mac" in
+		[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f])
+			[ "$mac" != "00:00:00:00:00:00" ] || return 1
+			printf '%s\n' "$mac"
+			return 0
+			;;
+	esac
+	return 1
 }
 
 # Suppress ICMP Redirects (prevents client route cache poisoning on fallback)
@@ -614,6 +666,24 @@ write_health_status() {
 	mv -f "${HEALTH_JSON_FILE}.next" "$HEALTH_JSON_FILE"
 }
 
+compute_adblock_sig() {
+	local seddr_en
+	seddr_en=$(uci -q get "$UCI_CONFIG.global.seddr_enable" || true)
+	{
+		printf 'seddr=%s\n' "${seddr_en:-1}"
+		printf 'allow=%s\n' "$(uci -q get "$UCI_CONFIG.global.adblock_whitelist" || true)"
+		printf 'block=%s\n' "$(uci -q get "$UCI_CONFIG.global.adblock_custom_domains" || true)"
+		ls -ln /tmp/flowproxy/adblock-src/src_*.txt 2>/dev/null | awk '{print $5, $6, $7, $8, $9}'
+	} | { md5sum 2>/dev/null || cat; }
+}
+
+write_adblock_sig() {
+	mkdir -p /tmp/flowproxy
+	compute_adblock_sig > "${ADBLOCK_SIG_FILE}.next.$$" 2>/dev/null && \
+		mv -f "${ADBLOCK_SIG_FILE}.next.$$" "$ADBLOCK_SIG_FILE" || \
+		rm -f "${ADBLOCK_SIG_FILE}.next.$$"
+}
+
 ensure_adblock_compiled() {
 	local ab_en seddr_en
 	ab_en=$(uci -q get "$UCI_CONFIG.global.adblock_enabled" || true)
@@ -624,12 +694,18 @@ ensure_adblock_compiled() {
 	local seddr_flag=""
 	[ "${seddr_en:-1}" = "0" ] && seddr_flag="--no-seddr"
 
-	# Check whether an active FPAB image already exists in SE-DDR or tmpfs
+	local cur_sig old_sig=""
+	cur_sig=$(compute_adblock_sig)
+	[ -f "$ADBLOCK_SIG_FILE" ] && old_sig=$(cat "$ADBLOCK_SIG_FILE" 2>/dev/null || true)
+
+	# Reuse active FPAB image in SE-DDR or tmpfs only when rules & custom domains signature matches
 	local st_json
 	st_json=$("$FP_ENGINE_BIN" npu-status 2>/dev/null || true)
 	case "$st_json" in
 		*'"adblock_storage":"seddr"'*|*'"adblock_storage":"seddr_merged"'*|*'"adblock_storage":"tmpfs"'*)
-			return 0
+			if [ -n "$cur_sig" ] && [ "$cur_sig" = "$old_sig" ]; then
+				return 0
+			fi
 			;;
 	esac
 
@@ -645,7 +721,9 @@ ensure_adblock_compiled() {
 	for f in /tmp/flowproxy/adblock-src/*.txt; do
 		[ -f "$f" ] && set -- "$@" "$f"
 	done
-	"$FP_ENGINE_BIN" adblock-compile "$@" >/dev/null 2>&1 || true
+	if "$FP_ENGINE_BIN" adblock-compile "$@" >/dev/null 2>&1; then
+		printf '%s\n' "$cur_sig" > "$ADBLOCK_SIG_FILE"
+	fi
 	rm -f "$allow_f" "$block_f"
 }
 
@@ -741,6 +819,7 @@ apply_nft_rules() {
 	if [ "$FP_ADBLOCK" = "1" ]; then
 		ensure_adblock_compiled
 	elif [ -x "$FP_ENGINE_BIN" ]; then
+		rm -f "$ADBLOCK_SIG_FILE"
 		"$FP_ENGINE_BIN" seddr-scrub --adblock-only >/dev/null 2>&1 || true
 	fi
 
@@ -779,14 +858,7 @@ apply_nft_rules() {
 }
 
 restore_nft_rules() {
-	fp_policy_load || return 1
-	if [ "$FP_DNS_BRIDGE_ACTIVE" != "1" ] && [ -s "$NFT_CONF" ]; then
-		log_msg info "Restoring nftables rules from cached $NFT_CONF"
-		if nft -c -f "$NFT_CONF" >/dev/null 2>&1 && nft -f "$NFT_CONF" >/dev/null 2>&1; then
-			return 0
-		fi
-		log_msg warn "Cached nftables config invalid, regenerating..."
-	fi
+	# Always regenerate fresh (<25 ms) so rotated PPPoE IPv6 LAN prefixes and sidecar L2 MACs are current
 	apply_nft_rules
 }
 
