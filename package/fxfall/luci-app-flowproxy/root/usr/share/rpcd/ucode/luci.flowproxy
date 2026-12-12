@@ -641,7 +641,12 @@ const methods = {
 				ctx.set(UCI_CONFIG, 'global', 'adblock_whitelist', existing);
 				ctx.commit(UCI_CONFIG);
 			}
-			system('/usr/share/flowproxy/update_service_ips.sh --async adblock >/dev/null 2>&1 </dev/null &');
+			let urls = ctx.get(UCI_CONFIG, 'global', 'adblock_urls') || [];
+			if (type(urls) == 'string') urls = [urls];
+			if (length(urls) == 0 || access('/tmp/flowproxy/adblock-src/src_1.txt', 'r'))
+				system('/usr/share/flowproxy/update_service_ips.sh --recompile-adblock >/dev/null 2>&1');
+			else
+				system('/usr/share/flowproxy/update_service_ips.sh --async adblock >/dev/null 2>&1 </dev/null &');
 			return { result: true, domain: dom };
 		}
 	},

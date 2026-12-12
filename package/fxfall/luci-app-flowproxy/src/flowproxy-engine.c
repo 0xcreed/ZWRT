@@ -512,6 +512,30 @@ static int valid_ad_domain(const char *s, size_t len)
 	return 1;
 }
 
+static int abp_options_dns_global_ok(const char *opt)
+{
+	if (!opt)
+		return 1;
+	if (*opt == '$')
+		opt++;
+	if (!*opt)
+		return 1;
+
+	const char *p = opt;
+	while (*p) {
+		const char *comma = strchr(p, ',');
+		size_t tlen = comma ? (size_t)(comma - p) : strlen(p);
+		if (tlen > 0 &&
+		    !eq_lit_ci(p, tlen, "important") &&
+		    !eq_lit_ci(p, tlen, "all"))
+			return 0;
+		if (!comma)
+			break;
+		p = comma + 1;
+	}
+	return 1;
+}
+
 static int parse_adblock_line(char *line, uint16_t force_mode, struct rule_list *rl)
 {
 	while (*line && isspace((unsigned char)*line))
@@ -539,12 +563,14 @@ static int parse_adblock_line(char *line, uint16_t force_mode, struct rule_list 
 	if (p[0] == '|' && p[1] == '|') {
 		p += 2;
 		const char *end = p;
-		while (*end && *end != '^' && *end != '$' && *end != '/')
+		while (*end && *end != '^' && *end != '$' && *end != '/' && *end != '*')
 			end++;
-		if (*end == '/')
+		if (*end != '\0' && *end != '$' &&
+		    !(*end == '^' && (end[1] == '\0' || end[1] == '$')))
 			return 0;
-		const char *opt = strchr(end, '$');
-		if (opt && (strstr(opt, "badfilter") || strstr(opt, "elemhide")))
+		const char *opt = (*end == '$') ? end :
+				  ((*end == '^' && end[1] == '$') ? (end + 1) : NULL);
+		if (!abp_options_dns_global_ok(opt))
 			return 0;
 		size_t dlen = (size_t)(end - p);
 		if (!valid_ad_domain(p, dlen))
@@ -924,8 +950,15 @@ static int cmd_adblock_compile(int argc, char **argv)
 				uint32_t cur_bank = ctrl->active_bank;
 				uint32_t next_bank = (cur_bank == 0U) ? 1U : 0U;
 				uint32_t bank_off = (next_bank == 0U) ? FP_SEDDR_BANK0_OFFSET : FP_SEDDR_BANK1_OFFSET;
+				volatile uint8_t *bank_dst = (volatile uint8_t *)sh.base + bank_off;
 
-				fp_wc_write_bytes((volatile uint8_t *)sh.base + bank_off, img, padded_len);
+				/* Two-phase WC commit: invalidate magic, write payload, seal FPAB header last */
+				*(volatile uint32_t *)bank_dst = 0U;
+				fp_wc_fence();
+				fp_wc_write_bytes(bank_dst + sizeof(hdr),
+						  img + sizeof(hdr),
+						  padded_len - sizeof(hdr));
+				fp_wc_write_bytes(bank_dst, &hdr, sizeof(hdr));
 				ctrl->adblock_bytes = (uint32_t)padded_len;
 				ctrl->adblock_rules = block_rules;
 				ctrl->adblock_allows = allow_rules;
@@ -938,9 +971,15 @@ static int cmd_adblock_compile(int argc, char **argv)
 				storage_mode = "seddr";
 				published = 1;
 			} else if (padded_len <= FP_SEDDR_MERGED_BANK_MAX) {
+				volatile uint8_t *bank_dst = (volatile uint8_t *)sh.base + FP_SEDDR_BANK0_OFFSET;
+
 				ctrl->active_bank = 0xffU;
+				*(volatile uint32_t *)bank_dst = 0U;
 				fp_wc_fence();
-				fp_wc_write_bytes((volatile uint8_t *)sh.base + FP_SEDDR_BANK0_OFFSET, img, padded_len);
+				fp_wc_write_bytes(bank_dst + sizeof(hdr),
+						  img + sizeof(hdr),
+						  padded_len - sizeof(hdr));
+				fp_wc_write_bytes(bank_dst, &hdr, sizeof(hdr));
 				ctrl->adblock_bytes = (uint32_t)padded_len;
 				ctrl->adblock_rules = block_rules;
 				ctrl->adblock_allows = allow_rules;

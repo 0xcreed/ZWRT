@@ -289,7 +289,7 @@ emit_rule_cb() {
 	config_get action "$section" action "return"
 	config_get counter "$section" counter "0"
 
-	case "$action" in return|accept|drop) ;; *) action="return" ;; esac
+	case "$action" in return|accept|drop|proxy) ;; *) action="return" ;; esac
 
 	if [ "$match_type" = "dst_ip6" ] || [ "$match_type" = "src_ip6" ]; then
 		[ "$FP_IPV6_DIVERT" = "1" ] || return 0
@@ -305,7 +305,7 @@ emit_rule_cb() {
 			;;
 	esac
 
-	match_value=$(printf '%s' "$match_value" | sed -E 's/ (return|accept|drop)$//g')
+	match_value=$(printf '%s' "$match_value" | sed -E 's/ (return|accept|drop|proxy)$//g')
 	validate_raw_expr "$match_value" || {
 		echo "Unsafe custom rule expression in $section" >&2
 		GEN_FAILED=1
@@ -326,8 +326,12 @@ emit_rule_cb() {
 
 	local line="        $segment"
 	[ "$counter" = "1" ] && line="$line counter"
-	if [ "$action" = "return" ] && [ "$USE_CT_FASTPATH" = "1" ]; then
-		line="$line ct mark set ct mark & 0xfffcffff | 0x00010000 return"
+	if [ "$action" = "return" ]; then
+		line="$line $DIRECT_VERDICT"
+	elif [ "$action" = "accept" ] && [ "$USE_CT_FASTPATH" = "1" ]; then
+		line="$line ct mark set ct mark & 0xfffcffff | 0x00010000 accept"
+	elif [ "$action" = "proxy" ]; then
+		line="$line $PROXY_VERDICT"
 	else
 		line="$line $action"
 	fi
@@ -352,6 +356,13 @@ config_get DNS_HIJACK global dns_hijack_enabled "0"
 config_get CONF_IFACE global interface "auto"
 
 PROBE_IFACE=$(resolve_proxy_iface "$CONF_IFACE" "$PROXY_SERVER_IP_ADDR")
+SIDECAR_MAC=""
+if [ "${FLOWPROXY_VALIDATE:-0}" != "1" ]; then
+	[ -n "$PROXY_SERVER_IP_ADDR" ] && SIDECAR_MAC=$(resolve_neighbor_mac "$PROXY_SERVER_IP_ADDR" "$PROBE_IFACE" || true)
+	if [ -z "$SIDECAR_MAC" ] && [ -n "$PROXY_SERVER_IPV6_ADDR" ]; then
+		SIDECAR_MAC=$(resolve_neighbor_mac "$PROXY_SERVER_IPV6_ADDR" "$PROBE_IFACE" || true)
+	fi
+fi
 
 [ "$TCP_ENABLED" = "1" ] && config_foreach check_rule_counter_cb tcp_rule
 [ "$UDP_ENABLED" = "1" ] && config_foreach check_rule_counter_cb udp_rule
@@ -440,8 +451,8 @@ fi
 
 DIRECT_VERDICT="return"
 [ "$USE_CT_FASTPATH" = "1" ] && DIRECT_VERDICT="ct mark set ct mark & 0xfffcffff | 0x00010000 return"
-PROXY_VERDICT="meta mark set $TRAFFIC_MARK"
-[ "$USE_CT_FASTPATH" = "1" ] && PROXY_VERDICT="ct mark set ct mark & 0xfffcffff | 0x00020000 meta mark set $TRAFFIC_MARK"
+PROXY_VERDICT="meta mark set $TRAFFIC_MARK accept"
+[ "$USE_CT_FASTPATH" = "1" ] && PROXY_VERDICT="ct mark set ct mark & 0xfffcffff | 0x00020000 meta mark set $TRAFFIC_MARK accept"
 
 # Protocol sub-chains (retained exact names LAN_MARKFLOW_TCP / LAN_MARKFLOW_UDP)
 if [ "$TCP_ENABLED" = "1" ]; then
@@ -472,6 +483,7 @@ EOF
 [ -n "$PROBE_IFACE" ] && echo "        iifname != \"$PROBE_IFACE\" return" >> "$OUTPUT_FILE"
 echo "        fib daddr type { unspec, local, anycast, multicast } return" >> "$OUTPUT_FILE"
 echo "        ct status dnat $DIRECT_VERDICT" >> "$OUTPUT_FILE"
+[ -n "$SIDECAR_MAC" ] && echo "        ether saddr $SIDECAR_MAC return" >> "$OUTPUT_FILE"
 
 if [ "$FP_IPV6_DIVERT" != "1" ]; then
 	echo "        meta nfproto ipv6 return" >> "$OUTPUT_FILE"
@@ -489,33 +501,36 @@ if [ "$USE_CT_FASTPATH" = "1" ]; then
 	echo "        ct mark & 0x00030000 == 0x00020000 counter meta mark set $TRAFFIC_MARK accept" >> "$OUTPUT_FILE"
 fi
 
-# LAN device access control mode (all / blacklist / whitelist)
-if [ "$LAN_FILTER_MODE" = "blacklist" ]; then
-	case "$ENABLED_SETS" in *" @no_proxy_src_mac "*) echo "        ether saddr @no_proxy_src_mac $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
-	case "$ENABLED_SETS" in *" @no_proxy_src_ip_v4 "*) echo "        ip saddr @no_proxy_src_ip_v4 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
-	if [ "$FP_IPV6_DIVERT" = "1" ]; then
-		case "$ENABLED_SETS" in *" @no_proxy_src_ip_v6 "*) echo "        ip6 saddr @no_proxy_src_ip_v6 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
-	fi
-elif [ "$LAN_FILTER_MODE" = "whitelist" ]; then
-	echo "        chain_wl_check:" >/dev/null
+# LAN device access control mode (all / blacklist / whitelist) — uses goto & NONEMPTY_SETS
+if [ "$LAN_FILTER_MODE" = "whitelist" ]; then
 	HAS_WL_ELEM=0
 	case "$NONEMPTY_SETS" in *" @proxy_src_mac "*|*" @proxy_src_ip_v4 "*|*" @proxy_src_ip_v6 "*) HAS_WL_ELEM=1 ;; esac
-	if [ "$HAS_WL_ELEM" = "0" ]; then
-		# Empty whitelist safely bypasses all devices rather than locking out LAN
-		echo "        $DIRECT_VERDICT" >> "$OUTPUT_FILE"
-	else
-		WL_CHECKS=""
-		case "$NONEMPTY_SETS" in *" @proxy_src_mac "*) echo "        ether saddr @proxy_src_mac jump PREROUTING_PROTO" >> "$OUTPUT_FILE"; WL_CHECKS=1 ;; esac
-		case "$NONEMPTY_SETS" in *" @proxy_src_ip_v4 "*) echo "        ip saddr @proxy_src_ip_v4 jump PREROUTING_PROTO" >> "$OUTPUT_FILE"; WL_CHECKS=1 ;; esac
+	if [ "$HAS_WL_ELEM" = "1" ]; then
+		case "$NONEMPTY_SETS" in *" @proxy_src_mac "*) echo "        ether saddr @proxy_src_mac goto PREROUTING_PROTO" >> "$OUTPUT_FILE" ;; esac
+		case "$NONEMPTY_SETS" in *" @proxy_src_ip_v4 "*) echo "        ip saddr @proxy_src_ip_v4 goto PREROUTING_PROTO" >> "$OUTPUT_FILE" ;; esac
 		if [ "$FP_IPV6_DIVERT" = "1" ]; then
-			case "$NONEMPTY_SETS" in *" @proxy_src_ip_v6 "*) echo "        ip6 saddr @proxy_src_ip_v6 jump PREROUTING_PROTO" >> "$OUTPUT_FILE"; WL_CHECKS=1 ;; esac
+			case "$NONEMPTY_SETS" in *" @proxy_src_ip_v6 "*) echo "        ip6 saddr @proxy_src_ip_v6 goto PREROUTING_PROTO" >> "$OUTPUT_FILE" ;; esac
 		fi
-		[ -n "$WL_CHECKS" ] && echo "        $DIRECT_VERDICT" >> "$OUTPUT_FILE"
 	fi
+	# Non-whitelisted devices (or empty whitelist) terminate cleanly with direct verdict
+	echo "        $DIRECT_VERDICT" >> "$OUTPUT_FILE"
+else
+	if [ "$LAN_FILTER_MODE" = "blacklist" ]; then
+		case "$NONEMPTY_SETS" in *" @no_proxy_src_mac "*) echo "        ether saddr @no_proxy_src_mac $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
+		case "$NONEMPTY_SETS" in *" @no_proxy_src_ip_v4 "*) echo "        ip saddr @no_proxy_src_ip_v4 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
+		if [ "$FP_IPV6_DIVERT" = "1" ]; then
+			case "$NONEMPTY_SETS" in *" @no_proxy_src_ip_v6 "*) echo "        ip6 saddr @no_proxy_src_ip_v6 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
+		fi
+	elif [ "$HAS_CUSTOM_RULE_COUNTER" = "0" ]; then
+		case "$NONEMPTY_SETS" in *" @no_proxy_src_ip_v4 "*) echo "        ip saddr @no_proxy_src_ip_v4 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
+		if [ "$FP_IPV6_DIVERT" = "1" ]; then
+			case "$NONEMPTY_SETS" in *" @no_proxy_src_ip_v6 "*) echo "        ip6 saddr @no_proxy_src_ip_v6 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
+		fi
+	fi
+	echo "        goto PREROUTING_PROTO" >> "$OUTPUT_FILE"
 fi
 
 cat >> "$OUTPUT_FILE" << EOF
-        jump PREROUTING_PROTO
     }
 
     chain PREROUTING_PROTO {
@@ -526,17 +541,21 @@ if [ -n "$PROXY_DPORTS_CSV" ]; then
 	echo "        meta l4proto udp udp dport != @fp_proxy_dports $DIRECT_VERDICT" >> "$OUTPUT_FILE"
 fi
 
+if [ "$HAS_CUSTOM_RULE_COUNTER" = "0" ]; then
+	case "$NONEMPTY_SETS" in *" @no_proxy_dst_ip_v4 "*) echo "        ip daddr @no_proxy_dst_ip_v4 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
+fi
+
 [ "$FP_APPLE" = "1" ] && echo "        ip daddr @fp_apple_service_v4 counter $DIRECT_VERDICT" >> "$OUTPUT_FILE"
 [ "$FP_MICROSOFT" = "1" ] && echo "        ip daddr @fp_microsoft_service_v4 counter $DIRECT_VERDICT" >> "$OUTPUT_FILE"
 [ "$FP_DOMAIN_ACTIVE" = "1" ] && echo "        ip daddr @fp_direct_domains counter $DIRECT_VERDICT" >> "$OUTPUT_FILE"
 
 if [ "$FP_IPV6_DIVERT" = "1" ]; then
-	case "$ENABLED_SETS" in *" @private_dst_ip_v6 "*) echo "        ip6 daddr @private_dst_ip_v6 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
+	case "$NONEMPTY_SETS" in *" @private_dst_ip_v6 "*) echo "        ip6 daddr @private_dst_ip_v6 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
 	[ "$FP_APPLE" = "1" ] && echo "        ip6 daddr @fp_apple_service_v6 counter $DIRECT_VERDICT" >> "$OUTPUT_FILE"
 	[ "$FP_MICROSOFT" = "1" ] && echo "        ip6 daddr @fp_microsoft_service_v6 counter $DIRECT_VERDICT" >> "$OUTPUT_FILE"
 	[ "$FP_DOMAIN_ACTIVE" = "1" ] && echo "        ip6 daddr @fp_direct_domains_v6 counter $DIRECT_VERDICT" >> "$OUTPUT_FILE"
-	case "$ENABLED_SETS" in *" @chnroute_dst_ip_v6 "*) echo "        ip6 daddr @chnroute_dst_ip_v6 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
-	case "$ENABLED_SETS" in *" @no_proxy_dst_ip_v6 "*) echo "        ip6 daddr @no_proxy_dst_ip_v6 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
+	case "$NONEMPTY_SETS" in *" @chnroute_dst_ip_v6 "*) echo "        ip6 daddr @chnroute_dst_ip_v6 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
+	case "$NONEMPTY_SETS" in *" @no_proxy_dst_ip_v6 "*) echo "        ip6 daddr @no_proxy_dst_ip_v6 $DIRECT_VERDICT" >> "$OUTPUT_FILE" ;; esac
 fi
 
 [ "$TCP_ENABLED" = "1" ] && echo "        meta l4proto tcp jump LAN_MARKFLOW_TCP" >> "$OUTPUT_FILE"
@@ -559,27 +578,49 @@ cat >> "$OUTPUT_FILE" << EOF
     }
 EOF
 
-# Optional LAN Port-53 DNS Transparent Hijack (strictly exempts Sidecar IPv4/IPv6 to prevent loops)
+# Optional LAN Port-53 DNS Transparent Hijack (strictly exempts Sidecar L2 MAC + IPv4/IPv6 to prevent dual-stack loops)
 if [ "$DNS_HIJACK" = "1" ]; then
 	DNSMASQ_PORT=$(uci -q get dhcp.@dnsmasq[0].port || true)
 	DNSMASQ_PORT="${DNSMASQ_PORT:-53}"
 	case "$DNSMASQ_PORT" in ''|*[!0-9]*) DNSMASQ_PORT=53 ;; esac
 	if [ "$DNSMASQ_PORT" -ge 1 ] && [ "$DNSMASQ_PORT" -le 65535 ]; then
+		if [ "$LAN_FILTER_MODE" = "whitelist" ] && [ "$FP_ADBLOCK" != "1" ]; then
+			cat >> "$OUTPUT_FILE" << EOF
+
+    chain DNS_HIJACK_REDIRECT {
+        meta l4proto udp udp dport 53 counter redirect to :$DNSMASQ_PORT
+        meta l4proto tcp tcp dport 53 counter redirect to :$DNSMASQ_PORT
+    }
+EOF
+		fi
 		cat >> "$OUTPUT_FILE" << EOF
 
     chain DNS_HIJACK {
         type nat hook prerouting priority dstnat - 5; policy accept;
 EOF
 		[ -n "$PROBE_IFACE" ] && echo "        iifname != \"$PROBE_IFACE\" return" >> "$OUTPUT_FILE"
+		[ -n "$SIDECAR_MAC" ] && echo "        ether saddr $SIDECAR_MAC return" >> "$OUTPUT_FILE"
 		[ -n "$PROXY_SERVER_IP_ADDR" ] && echo "        ip saddr $PROXY_SERVER_IP_ADDR return" >> "$OUTPUT_FILE"
 		[ -n "$PROXY_SERVER_IPV6_ADDR" ] && echo "        ip6 saddr $PROXY_SERVER_IPV6_ADDR return" >> "$OUTPUT_FILE"
-		case "$ENABLED_SETS" in *" @no_proxy_src_mac "*) echo "        ether saddr @no_proxy_src_mac return" >> "$OUTPUT_FILE" ;; esac
-		cat >> "$OUTPUT_FILE" << EOF
-        fib daddr type local return
+		echo "        fib daddr type local return" >> "$OUTPUT_FILE"
+		if [ "$LAN_FILTER_MODE" = "whitelist" ] && [ "$FP_ADBLOCK" != "1" ]; then
+			case "$NONEMPTY_SETS" in *" @proxy_src_mac "*) echo "        ether saddr @proxy_src_mac goto DNS_HIJACK_REDIRECT" >> "$OUTPUT_FILE" ;; esac
+			case "$NONEMPTY_SETS" in *" @proxy_src_ip_v4 "*) echo "        ip saddr @proxy_src_ip_v4 goto DNS_HIJACK_REDIRECT" >> "$OUTPUT_FILE" ;; esac
+			if [ "$FP_IPV6_DIVERT" = "1" ]; then
+				case "$NONEMPTY_SETS" in *" @proxy_src_ip_v6 "*) echo "        ip6 saddr @proxy_src_ip_v6 goto DNS_HIJACK_REDIRECT" >> "$OUTPUT_FILE" ;; esac
+			fi
+			echo "        return" >> "$OUTPUT_FILE"
+			echo "    }" >> "$OUTPUT_FILE"
+		else
+			case "$NONEMPTY_SETS" in *" @no_proxy_src_mac "*) echo "        ether saddr @no_proxy_src_mac return" >> "$OUTPUT_FILE" ;; esac
+			case "$NONEMPTY_SETS" in *" @no_proxy_src_ip_v4 "*) echo "        ip saddr @no_proxy_src_ip_v4 return" >> "$OUTPUT_FILE" ;; esac
+			case "$NONEMPTY_SETS" in *" @no_proxy_src_ip_v6 "*) echo "        ip6 saddr @no_proxy_src_ip_v6 return" >> "$OUTPUT_FILE" ;; esac
+			cat >> "$OUTPUT_FILE" << EOF
         meta l4proto udp udp dport 53 counter redirect to :$DNSMASQ_PORT
         meta l4proto tcp tcp dport 53 counter redirect to :$DNSMASQ_PORT
     }
 EOF
+		fi
 	fi
 fi
 

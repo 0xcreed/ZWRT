@@ -445,6 +445,9 @@ msgstr "透明接管局域网 53 端口 DNS"
 msgid "Invalid AdBlock subscription URL."
 msgstr "无效的去广告规则订阅 URL。"
 
+msgid "Invalid HTTP/HTTPS download URL."
+msgstr "无效的 HTTP/HTTPS 下载 URL。"
+
 msgid "Invalid IPv4 address or CIDR"
 msgstr "无效的 IPv4 地址或 CIDR"
 
@@ -553,6 +556,9 @@ msgstr "尚未编译加载"
 msgid "Null IP (0.0.0.0 for A / :: for AAAA)"
 msgstr "空 IP 地址（A 记录返回 0.0.0.0 / AAAA 返回 ::）"
 
+msgid "Online sync"
+msgstr "在线同步"
+
 msgid "Optional mirror prefix applied strictly to github.com and raw.githubusercontent.com rule downloads (Apple, Chnroute, AdBlock)."
 msgstr "可选镜像前缀，严格仅对 github.com 与 raw.githubusercontent.com 的规则下载（Apple、Chnroute、去广告订阅）自动叠加加速。"
 
@@ -570,6 +576,9 @@ msgstr "选择局域网在线设备"
 
 msgid "Pick from online LAN devices..."
 msgstr "从在线局域网设备中勾选……"
+
+msgid "Please set both File Path and Download URL first."
+msgstr "请先填写文件路径与下载地址。"
 
 msgid "Please set download_url first"
 msgstr "请先设置下载 URL"

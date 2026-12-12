@@ -63,19 +63,22 @@ fp_policy_load() {
 	FP_UPSTREAM_PORT="${v:-53}"
 
 	if [ "$(uci -q get flowproxy.global.dns_proxy_enabled || true)" != "1" ]; then
-		# Avoid loopback/unspecified addresses from resolv.conf.auto so flowproxy-dns never self-loops.
+		# Prefer non-loopback IPv4 WAN DNS over IPv6 WAN DNS, avoiding self-loop addresses.
 		FP_UPSTREAM=$(awk '
 			$1 == "nameserver" {
 				ip = $2
 				sub(/%.*/, "", ip)
 				if (ip ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && ip !~ /^127\./ && ip != "0.0.0.0") {
-					print ip
+					v4 = ip
 					exit
 				}
-				if (index(ip, ":") > 0 && ip != "::1" && ip != "::" && tolower(ip) !~ /^fe80:/) {
-					print ip
-					exit
+				if (v6 == "" && index(ip, ":") > 0 && ip != "::1" && ip != "::" && tolower(ip) !~ /^fe80:/) {
+					v6 = ip
 				}
+			}
+			END {
+				if (v4 != "") print v4
+				else if (v6 != "") print v6
 			}' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null || true)
 		[ -n "$FP_UPSTREAM" ] || FP_UPSTREAM="$FP_DIRECT_DNS"
 		FP_UPSTREAM_PORT=53

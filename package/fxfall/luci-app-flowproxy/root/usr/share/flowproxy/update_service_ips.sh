@@ -176,7 +176,7 @@ publish_service_vendor() {
 	fi
 	local rc=0
 	if service_enabled "$vendor" && [ -f "$STATE_FILE" ] && [ ! -f "$DEGRADED_FILE" ]; then
-		if nft list set inet flowproxy "$set4" >/dev/null 2>&1; then
+		if [ -s "$work/next.cidr" ] && nft list set inet flowproxy "$set4" >/dev/null 2>&1; then
 			{
 				printf 'flush set inet flowproxy %s\nadd element inet flowproxy %s { ' "$set4" "$set4"
 				awk 'NF { printf "%s%s", n++ ? ", " : "", $0 }' "$work/next.cidr"
@@ -449,28 +449,89 @@ write_adblock_status() {
 	mv -f "${ADBLOCK_STATUS_FILE}.next" "$ADBLOCK_STATUS_FILE"
 }
 
+compile_and_notify_adblock() {
+	local seddr_en="$1" allow_f="$2" block_f="$3"
+	shift 3
+	set -- --allow "$allow_f" --block "$block_f" "$@"
+	[ "$seddr_en" = "0" ] && set -- "--no-seddr" "$@"
+
+	local out_json=""
+	if out_json=$("$FP_ENGINE_BIN" adblock-compile "$@" 2>/dev/null); then
+		local rules allows pruned storage bytes
+		rules=$(printf '%s' "$out_json" | jsonfilter -e '@.rules' 2>/dev/null || echo 0)
+		allows=$(printf '%s' "$out_json" | jsonfilter -e '@.allows' 2>/dev/null || echo 0)
+		pruned=$(printf '%s' "$out_json" | jsonfilter -e '@.pruned' 2>/dev/null || echo 0)
+		storage=$(printf '%s' "$out_json" | jsonfilter -e '@.storage' 2>/dev/null || echo "tmpfs")
+		bytes=$(printf '%s' "$out_json" | jsonfilter -e '@.bytes' 2>/dev/null || echo 0)
+
+		write_adblock_sig
+		write_adblock_status "ok" "$rules" "$allows" "$pruned" "$storage" "$bytes"
+		LAST_UPDATED_COUNT="$rules"
+
+		# Zero-downtime SIGHUP signal to live flowproxy-dns if running
+		if [ -s /tmp/flowproxy/dns.ready ]; then
+			local dpid
+			dpid=$(cat /tmp/flowproxy/dns.ready 2>/dev/null || true)
+			case "$dpid" in ''|*[!0-9]*) ;; *) kill -HUP "$dpid" 2>/dev/null || true ;; esac
+		fi
+		log_msg info "AdBlock compiled into $storage ($rules rules, $allows whitelist, $pruned pruned, $bytes B)"
+		return 0
+	fi
+	return 1
+}
+
+recompile_adblock_cached() {
+	[ -x "$FP_ENGINE_BIN" ] || return 1
+	local seddr_en urls
+	seddr_en=$(uci -q get flowproxy.global.seddr_enable || true); seddr_en="${seddr_en:-1}"
+	urls=$(uci -q get flowproxy.global.adblock_urls || true)
+	if [ -n "$urls" ] && [ ! -s "$ADBLOCK_SRC_CACHE/src_1.txt" ]; then
+		run_adblock_pass force
+		return $?
+	fi
+
+	mkdir -p "$ADBLOCK_SRC_CACHE" "$RUNTIME"
+	local work
+	work=$(mktemp -d "$RUNTIME/abrecomp.XXXXXX")
+	{ uci -q get flowproxy.global.adblock_whitelist || true; } | tr ' ' '\n' > "$work/allow.txt"
+	{ uci -q get flowproxy.global.adblock_custom_domains || true; } | tr ' ' '\n' > "$work/block.txt"
+
+	set --
+	local f
+	for f in "$ADBLOCK_SRC_CACHE"/src_*.txt; do
+		[ -s "$f" ] && set -- "$@" "$f"
+	done
+
+	local rc=0
+	compile_and_notify_adblock "$seddr_en" "$work/allow.txt" "$work/block.txt" "$@" || rc=1
+	rm -rf "$work"
+	return "$rc"
+}
+
 run_adblock_pass() {
 	local mode="${1:-force}"
 	[ -x "$FP_ENGINE_BIN" ] || return 1
 
-	local ab_en auto_upd interval seddr_en
+	local ab_en auto_upd interval seddr_en cfg_urls
 	ab_en=$(uci -q get flowproxy.global.adblock_enabled || true); ab_en="${ab_en:-0}"
 	auto_upd=$(uci -q get flowproxy.global.adblock_auto_update || true); auto_upd="${auto_upd:-1}"
 	interval=$(uci -q get flowproxy.global.adblock_update_interval || true); interval="${interval:-72}"
 	seddr_en=$(uci -q get flowproxy.global.seddr_enable || true); seddr_en="${seddr_en:-1}"
+	cfg_urls="${FP_OVERRIDE_URLS:-$(uci -q get flowproxy.global.adblock_urls || true)}"
 	case "$interval" in ''|*[!0-9]*) interval=72 ;; esac
 	[ "$interval" -lt 1 ] && interval=1
 
 	if [ "$mode" = "due" ]; then
 		[ "$ab_en" = "1" ] || return 0
-		local st_json has_active=0
+		local st_json has_active=0 cache_cold=0
+		[ -n "$cfg_urls" ] && [ ! -s "$ADBLOCK_SRC_CACHE/src_1.txt" ] && cache_cold=1
 		st_json=$("$FP_ENGINE_BIN" npu-status 2>/dev/null || true)
 		case "$st_json" in
 			*'"adblock_storage":"seddr"'*|*'"adblock_storage":"seddr_merged"'*|*'"adblock_storage":"tmpfs"'*)
 				has_active=1
 				;;
 		esac
-		if [ "$has_active" = "1" ]; then
+		if [ "$has_active" = "1" ] && [ "$cache_cold" = "0" ]; then
 			[ "$auto_upd" = "1" ] || return 0
 			local now last_ts=0
 			now=$(date +%s)
@@ -487,9 +548,8 @@ run_adblock_pass() {
 	local work
 	work=$(mktemp -d "$RUNTIME/adblock.XXXXXX")
 
-	local urls="${FP_OVERRIDE_URLS:-$(uci -q get flowproxy.global.adblock_urls || true)}"
 	local idx=0 ok_sources=0 any_url=0
-	for u in $urls; do
+	for u in $cfg_urls; do
 		any_url=1
 		idx=$((idx + 1))
 		local dl_tmp="$work/dl_${idx}.txt"
@@ -523,33 +583,13 @@ run_adblock_pass() {
 	fi
 
 	set --
-	[ "$seddr_en" = "0" ] && set -- "$@" "--no-seddr"
-	set -- "$@" --allow "$work/allow.txt" --block "$work/block.txt"
 	local i=1
 	while [ "$i" -le "$idx" ]; do
 		[ -s "$ADBLOCK_SRC_CACHE/src_${i}.txt" ] && set -- "$@" "$ADBLOCK_SRC_CACHE/src_${i}.txt"
 		i=$((i + 1))
 	done
 
-	local out_json=""
-	if out_json=$("$FP_ENGINE_BIN" adblock-compile "$@" 2>/dev/null); then
-		local rules allows pruned storage bytes
-		rules=$(printf '%s' "$out_json" | jsonfilter -e '@.rules' 2>/dev/null || echo 0)
-		allows=$(printf '%s' "$out_json" | jsonfilter -e '@.allows' 2>/dev/null || echo 0)
-		pruned=$(printf '%s' "$out_json" | jsonfilter -e '@.pruned' 2>/dev/null || echo 0)
-		storage=$(printf '%s' "$out_json" | jsonfilter -e '@.storage' 2>/dev/null || echo "tmpfs")
-		bytes=$(printf '%s' "$out_json" | jsonfilter -e '@.bytes' 2>/dev/null || echo 0)
-
-		write_adblock_status "ok" "$rules" "$allows" "$pruned" "$storage" "$bytes"
-		LAST_UPDATED_COUNT="$rules"
-
-		# Zero-downtime SIGHUP signal to live flowproxy-dns if running
-		if [ -s /tmp/flowproxy/dns.ready ]; then
-			local dpid
-			dpid=$(cat /tmp/flowproxy/dns.ready 2>/dev/null || true)
-			case "$dpid" in ''|*[!0-9]*) ;; *) kill -HUP "$dpid" 2>/dev/null || true ;; esac
-		fi
-		log_msg info "AdBlock compiled into $storage ($rules rules, $allows whitelist, $pruned pruned, $bytes B)"
+	if compile_and_notify_adblock "$seddr_en" "$work/allow.txt" "$work/block.txt" "$@"; then
 		rm -rf "$work"
 		return 0
 	fi
@@ -559,13 +599,25 @@ run_adblock_pass() {
 	return 1
 }
 
+# BusyBox 1.37 flock supports -s/-x/-n/-u/-c (NO -w flag); implement bounded wait loop
 with_updater_lock() {
 	mkdir -p /var/lock
 	exec 9>/var/lock/flowproxy-service-ips.lock
 	if [ "${1:-}" = "wait" ]; then
-		flock -w 45 9 || return 1
+		local waited=0
+		while ! flock -n 9 2>/dev/null; do
+			if [ "$waited" -ge 45 ]; then
+				exec 9>&- 2>/dev/null || true
+				return 1
+			fi
+			waited=$((waited + 1))
+			sleep 1
+		done
 	else
-		flock -n 9 || return 0
+		if ! flock -n 9 2>/dev/null; then
+			exec 9>&- 2>/dev/null || true
+			return 0
+		fi
 	fi
 	shift
 	local rc=0
@@ -580,6 +632,9 @@ LAST_UPDATED_COUNT=0
 case "${1:---once}" in
 	--once)
 		with_updater_lock nowait run_service_ips_pass force
+		;;
+	--recompile-adblock)
+		with_updater_lock wait recompile_adblock_cached
 		;;
 	--adblock)
 		if with_updater_lock wait run_adblock_pass force; then
