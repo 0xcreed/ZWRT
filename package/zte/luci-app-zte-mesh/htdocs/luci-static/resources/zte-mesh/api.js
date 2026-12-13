@@ -243,7 +243,7 @@ function ensureCss() {
 	var link = document.createElement('link');
 	link.id = CSS_ID;
 	link.rel = 'stylesheet';
-	link.href = L.resource('zte-mesh/zte-mesh.css') + '?v=2.2.0';
+	link.href = L.resource('zte-mesh/zte-mesh.css') + '?v=2.2.0-r3';
 	document.head.appendChild(link);
 }
 
