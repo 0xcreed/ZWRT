@@ -1,0 +1,20 @@
+{
+	"luci-app-zte-audit": {
+		"description": "Grant access to ZWRT NPU-coordinated L7 behavior audit dashboard",
+		"read": {
+			"uci": [ "zte_audit" ],
+			"ubus": {
+				"zte.audit": [ "status", "list", "clients", "domains" ]
+			}
+		},
+		"write": {
+			"uci": [ "zte_audit" ],
+			"ubus": {
+				"zte.audit": [ "clear", "reload" ]
+			},
+			"file": {
+				"/etc/init.d/zte-audit": [ "exec" ]
+			}
+		}
+	}
+}
