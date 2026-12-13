@@ -1174,7 +1174,7 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
  
 --- /dev/null
 +++ b/net/netfilter/nf_flow_table_sqm.c
-@@ -0,0 +1,7913 @@
+@@ -0,0 +1,7961 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * NPU-SQM v5: 1000-slot PPU SRAM L3/L4/L7 DPI integration (D-07 + D-11),
@@ -5066,8 +5066,18 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		return;
 +
 +	if (host_len >= NF_SQM_DOMAIN_LEN) {
-+		match_host = host + (host_len - (NF_SQM_DOMAIN_LEN - 1U));
-+		match_len = NF_SQM_DOMAIN_LEN - 1U;
++		unsigned int start = host_len - (NF_SQM_DOMAIN_LEN - 1U);
++
++		if (start > 0U && host[start - 1U] != '.') {
++			while (start < host_len && host[start] != '.')
++				start++;
++			if (start < host_len && host[start] == '.')
++				start++;
++		}
++		if (host_len <= start)
++			return;
++		match_host = host + start;
++		match_len = host_len - start;
 +	} else {
 +		match_host = host;
 +		match_len = host_len;
@@ -5083,14 +5093,23 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +			dq, nf_sqm_sig_flags_to_mark(de->flags));
 +		u16 aid = de->app_id;
 +
-+		if (cat_out && !*cat_out)
++		if (cat_out)
 +			*cat_out = cid;
-+		if (app_out && !*app_out)
++		if (app_out && aid)
 +			*app_out = aid;
 +		if (ct && nf_sqm_split_active(sqm) && lan_addr && peer_addr) {
 +			struct nf_sqm_addr lip = {}, pip = {};
-+			u8 mslot = 0, old_cat = 0;
-+			u16 mgen = 0, old_app = 0;
++			u8 mslot = 0, old_cat = 0, oq = 4U, of = 0U, op = 0U;
++			u8 mac_pol = NF_SQM_MAC_POL_NONE, mac_pol_q = 1U;
++			u16 mgen = 0, old_app = 0, om = 0U, ect_bit = 0U;
++			u32 raw_mark = READ_ONCE(ct->mark);
++			bool sq_owned;
++
++			sq_owned = (raw_mark != NF_SQM_MARK_L7_DROP) &&
++				   nf_sqm_decode_mark(raw_mark, &oq, &of,
++						      &op, &om);
++			if (sq_owned && (of & NF_SQM_F_FINAL))
++				ect_bit = om & NF_SQM_FIN_ECT;
 +
 +			if (de->flags & NF_SQM_SIG_F_BT)
 +				df |= NF_SQM_F_BT;
@@ -5103,17 +5122,46 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +				memcpy(&lip.v6, lan_addr, 16);
 +				memcpy(&pip.v6, peer_addr, 16);
 +			}
-+			nf_sqm_ep_cache_put_locked(sqm, family, &lip, &pip,
-+						   peer_port, cid, aid,
-+						   dq, df, dm, de->custom,
-+						   jiffies);
++
 +			nf_sqm_ct_tag_load(sqm, ct, &mslot, &mgen,
 +					   &old_cat, &old_app);
-+			if (!old_app) {
-+				nf_sqm_ct_tag_save(sqm, ct, mslot, mgen,
-+						   cid, aid);
-+				WRITE_ONCE(ct->mark,
-+					   nf_sqm_encode_final_mark(dq, df, dm));
++			if (mslot > 0U &&
++			    nf_sqm_mac_slot_valid_locked(sqm, mslot, mgen))
++				mac_pol = nf_sqm_mac_eval_policy_locked(
++					sqm, sqm->macs_pool[mslot - 1U].mac,
++					NULL, NULL, &mac_pol_q);
++
++			if (mac_pol != NF_SQM_MAC_POL_BLOCK) {
++				nf_sqm_apply_mac_pol_mark(mac_pol, mac_pol_q,
++							  &dq, &df, &dm);
++				nf_sqm_ep_cache_put_locked(
++					sqm, family, &lip, &pip, peer_port,
++					cid, aid, dq, df, dm, de->custom,
++					jiffies);
++				if (!old_app) {
++					nf_sqm_ct_tag_save(sqm, ct, mslot, mgen,
++							   cid, aid);
++					/*
++					 * Never clobber external flowproxy/prism
++					 * routing marks (!sq_owned) or SQM
++					 * whitelist exemptions (NF_SQM_F_EXEMPT).
++					 */
++					if (raw_mark == 0U ||
++					    (sq_owned &&
++					     !(of & NF_SQM_F_EXEMPT))) {
++						bool wl_hit = (raw_mark == 0U &&
++							       sqm->whitelist_count > 0U) ?
++							      nf_sqm_is_whitelisted_locked(
++								      sqm, family, &lip) :
++							      false;
++
++						if (!wl_hit)
++							WRITE_ONCE(ct->mark,
++								   nf_sqm_encode_final_mark(
++									   dq, df,
++									   dm | ect_bit));
++					}
++				}
 +			}
 +		}
 +	}
@@ -9114,15 +9162,17 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
  
 --- /dev/null
 +++ b/net/netfilter/nf_flow_table_audit.c
-@@ -0,0 +1,2163 @@
+@@ -0,0 +1,2536 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZWRT NPU-Coordinated Zero-Polling L7 Behavior Audit Engine
 + *
-+ * Extracts DNS, HTTP, TLS 1.2/1.3 (SNI/ALPN/ECH), and ARMv8-CE decrypted
-+ * QUIC v1 (RFC 9001) / QUIC v2 (RFC 9369) Initial ClientHello metadata on
-+ * the first 1-2 payload packets, then immediately releases flows into
-+ * ZX279133/ZX279132 NPU ZCAM + 32M SE-DDR hardware offload (0% steady CPU).
++ * Extracts DNS (including DNAT DNS_HIJACK), HTTP, TLS 1.2/1.3 (SNI/ALPN/ECH,
++ * multi-record coalescing & 2-packet Post-Quantum ClientHello stitching), and
++ * ARMv8-CE decrypted QUIC v1 (RFC 9001) / QUIC v2 (RFC 9369) Initial metadata
++ * on the first 1-2 payload packets, feeds OAF domains into NPU-SQM without
++ * touching external flowproxy/prism marks, then immediately releases flows
++ * into ZX279133/ZX279132 NPU ZCAM + 32M SE-DDR hardware offload (0% steady CPU).
 + */
 +
 +#include <linux/atomic.h>
@@ -9179,9 +9229,10 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +#define NF_AUDIT_BM_TOTAL		(NF_AUDIT_BM_SETS * NF_AUDIT_BM_WAYS)
 +#define NF_AUDIT_BM_TAIL_MAX		128U
 +#define NF_AUDIT_BM_TTL_JIFFIES		(2 * HZ)
++#define NF_AUDIT_BM_F_EXTLEN		BIT(0)
 +
-+#define NF_AUDIT_PKT_SCRATCH_LEN	1536U
-+#define NF_AUDIT_CRYPTO_BUF_LEN		1536U
++#define NF_AUDIT_PKT_SCRATCH_LEN	2048U
++#define NF_AUDIT_CRYPTO_BUF_LEN		2048U
 +#define NF_AUDIT_DEFAULT_QUIC_BUDGET	2000U
 +
 +/* ct->zte_audit_state bit layout */
@@ -9204,7 +9255,7 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +
 +static DEFINE_PER_CPU(struct nf_audit_pcpu_scratch, nf_audit_scratch);
 +
-+/* Fixed 160-byte 2-packet Post-Quantum ClientHello boundary bookmark */
++/* Bounded 2-packet Post-Quantum ClientHello boundary bookmark */
 +struct nf_audit_bookmark {
 +	uintptr_t ct_key;
 +	unsigned long expires;
@@ -9216,9 +9267,17 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	u8  tail_len;
 +	u8  l4proto;
 +	u8  flags;
++	u8  bm_flags;
 +	u8  is_quic_v2;
 +	u16 tls_ver;
++	char alpn[ZTE_NPU_AUDIT_EXTRA_LEN];
 +	u8  tail[NF_AUDIT_BM_TAIL_MAX];
++};
++
++enum nf_audit_bm_res {
++	NF_AUDIT_BM_NONE	= 0,
++	NF_AUDIT_BM_WAIT_RETX	= 1,
++	NF_AUDIT_BM_FOUND	= 2,
 +};
 +
 +struct nf_audit_net {
@@ -9253,6 +9312,7 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	char alpn[ZTE_NPU_AUDIT_EXTRA_LEN];
 +	u16  tls_ver;
 +	u8   flags;
++	u8   p2_bm_flags;
 +	bool has_sni;
 +	bool need_p2;
 +	u16  p2_skip_bytes;
@@ -9315,7 +9375,7 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		return false;
 +	while (len > 0 && src[len - 1] == '.')
 +		len--;
-+	if (!len)
++	if (!len || src[0] == '.')
 +		return false;
 +	if (len >= dst_sz)
 +		len = dst_sz - 1U;
@@ -9335,6 +9395,48 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	}
 +	dst[out] = '\0';
 +	return has_alnum;
++}
++
++static bool nf_audit_sanitize_ipv6_host(const u8 *src, unsigned int len,
++					char *dst, unsigned int dst_sz)
++{
++	unsigned int i, close = 0, out = 0;
++	bool has_colon = false, has_hex = false;
++
++	if (!src || len < 4U || src[0] != '[' || dst_sz < 4U)
++		return false;
++	for (i = 1U; i < len; i++) {
++		if (src[i] == ']') {
++			close = i;
++			break;
++		}
++	}
++	if (close < 3U)
++		return false;
++	if (close + 1U < len && src[close + 1U] != ':')
++		return false;
++
++	for (i = 1U; i < close && out + 1U < dst_sz; i++) {
++		u8 c = src[i];
++
++		if (c >= 'A' && c <= 'F') {
++			c = (u8)(c + ('a' - 'A'));
++			has_hex = true;
++		} else if ((c >= 'a' && c <= 'f') || (c >= '0' && c <= '9')) {
++			has_hex = true;
++		} else if (c == ':') {
++			has_colon = true;
++		} else if (c != '.') {
++			return false;
++		}
++		dst[out++] = (char)c;
++	}
++	if (!has_colon || !has_hex) {
++		dst[0] = '\0';
++		return false;
++	}
++	dst[out] = '\0';
++	return true;
 +}
 +
 +static void nf_audit_sanitize_token(const u8 *src, unsigned int len,
@@ -9362,13 +9464,25 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	dst[out] = '\0';
 +}
 +
-+/* Parse a single TLS extension body for SNI (0x0000), ALPN (0x0010), ECH (0xfe0d) */
++/* Parse a single TLS extension body for SNI (0x0000), ALPN (0x0010), ECH (0xfe0d), Ver (0x002b) */
 +static void nf_audit_parse_tls_one_ext(u16 etype, const u8 *ebody,
 +				       unsigned int elen,
 +				       struct nf_audit_tls_parsed *out)
 +{
 +	if (etype == 0xfe0dU) {
 +		out->flags |= ZTE_NPU_AUDIT_F_ECH;
++		return;
++	}
++	if (etype == 0x002bU && elen >= 3U) {
++		unsigned int vlen = ebody[0];
++		unsigned int vi;
++
++		for (vi = 0U; vi + 1U < vlen && 1U + vi + 1U < elen; vi += 2U) {
++			if (get_unaligned_be16(ebody + 1U + vi) == 0x0304U) {
++				out->tls_ver = 0x0304U;
++				break;
++			}
++		}
 +		return;
 +	}
 +	if (etype == 0x0000U && elen >= 5U && !out->has_sni) {
@@ -9435,8 +9549,9 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +				unsigned int skip = (pos + 4U + (unsigned int)elen) - avail;
 +				unsigned int rem = total_ext_len - (pos + 4U + (unsigned int)elen);
 +
-+				if (skip <= 4096U && rem > 0U && rem <= 4096U) {
++				if (skip <= 8192U && rem > 0U && rem <= 8192U) {
 +					out->need_p2 = true;
++					out->p2_bm_flags = 0U;
 +					out->p2_skip_bytes = (u16)skip;
 +					out->p2_rem_ext = (u16)rem;
 +					out->p2_tail_len = 0U;
@@ -9446,8 +9561,9 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +				unsigned int rem = total_ext_len - pos;
 +
 +				out->need_p2 = true;
++				out->p2_bm_flags = 0U;
 +				out->p2_skip_bytes = 0U;
-+				out->p2_rem_ext = (u16)min_t(unsigned int, rem, 4096U);
++				out->p2_rem_ext = (u16)min_t(unsigned int, rem, 8192U);
 +				out->p2_tail_len = (u8)tlen;
 +				memcpy(out->p2_tail, ext + pos, tlen);
 +			}
@@ -9455,20 +9571,6 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		}
 +
 +		nf_audit_parse_tls_one_ext(etype, ext + pos + 4U, elen, out);
-+		if (etype == 0x002bU && elen >= 3U) {
-+			/* supported_versions: check if TLS 1.3 (0x0304) offered */
-+			unsigned int vlen = ext[pos + 4U];
-+			unsigned int vi;
-+
-+			for (vi = 0; vi + 1U < vlen && 1U + vi + 1U < elen; vi += 2U) {
-+				u16 v = get_unaligned_be16(ext + pos + 5U + vi);
-+
-+				if (v == 0x0304U) {
-+					out->tls_ver = 0x0304U;
-+					break;
-+				}
-+			}
-+		}
 +		pos += 4U + (unsigned int)elen;
 +	}
 +
@@ -9477,17 +9579,19 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +
 +		if (tlen < 4U) {
 +			out->need_p2 = true;
++			out->p2_bm_flags = 0U;
 +			out->p2_skip_bytes = 0U;
 +			out->p2_rem_ext = (u16)min_t(unsigned int,
-+						     total_ext_len - pos, 4096U);
++						     total_ext_len - pos, 8192U);
 +			out->p2_tail_len = (u8)tlen;
 +			memcpy(out->p2_tail, ext + pos, tlen);
 +		}
 +	} else if (!out->has_sni && avail == pos && avail < total_ext_len) {
 +		out->need_p2 = true;
++		out->p2_bm_flags = 0U;
 +		out->p2_skip_bytes = 0U;
 +		out->p2_rem_ext = (u16)min_t(unsigned int,
-+					     total_ext_len - pos, 4096U);
++					     total_ext_len - pos, 8192U);
 +		out->p2_tail_len = 0U;
 +	}
 +}
@@ -9533,8 +9637,21 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +
 +	if (pos + 2U > 4U + ch_len)
 +		return true; /* Valid ClientHello without extensions */
-+	if (pos + 2U > avail)
++	if (pos + 2U > avail) {
++		unsigned int rem = (4U + ch_len) - pos;
++
++		if (rem <= 8192U) {
++			out->need_p2 = true;
++			out->p2_bm_flags = NF_AUDIT_BM_F_EXTLEN;
++			out->p2_skip_bytes = 0U;
++			out->p2_rem_ext = (u16)rem;
++			out->p2_tail_len = (u8)(avail > pos ? (avail - pos) : 0U);
++			if (out->p2_tail_len > 0U)
++				memcpy(out->p2_tail, ch + pos, out->p2_tail_len);
++			return true;
++		}
 +		return false;
++	}
 +
 +	ext_total = get_unaligned_be16(ch + pos);
 +	pos += 2U;
@@ -9559,14 +9676,39 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	memset(out, 0, sizeof(*out));
 +	out->tls_ver = bm->tls_ver;
 +	out->flags = bm->flags | ZTE_NPU_AUDIT_F_PQ_2PKT;
++	if (bm->alpn[0])
++		strscpy(out->alpn, bm->alpn, sizeof(out->alpn));
 +
 +	if (cont_len <= bm->skip_bytes)
 +		return false;
 +	p = cont + bm->skip_bytes;
 +	avail = cont_len - bm->skip_bytes;
 +
++	if (bm->bm_flags & NF_AUDIT_BM_F_EXTLEN) {
++		u8 ext_hdr[2];
++		unsigned int need, ext_total;
++
++		if (bm->tail_len > 1U)
++			return false;
++		need = 2U - bm->tail_len;
++		if (avail < need)
++			return false;
++		if (bm->tail_len == 1U)
++			ext_hdr[0] = bm->tail[0];
++		memcpy(ext_hdr + bm->tail_len, p, need);
++		ext_total = get_unaligned_be16(ext_hdr);
++		if (2U + ext_total > bm->rem_ext_bytes)
++			return false;
++		p += need;
++		avail -= need;
++		nf_audit_walk_tls_exts(p, min_t(unsigned int, avail, ext_total),
++				       ext_total, out);
++		out->need_p2 = false;
++		return out->has_sni;
++	}
++
 +	if (bm->tail_len > 0U) {
-+		unsigned int copy2;
++		unsigned int copy2, total_ext_wire, consumed_from_p;
 +		u16 etype, elen;
 +
 +		if (bm->tail_len > NF_AUDIT_BM_TAIL_MAX)
@@ -9579,27 +9721,27 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +			return false;
 +		etype = get_unaligned_be16(stitch);
 +		elen = get_unaligned_be16(stitch + 2U);
-+		if (4U + (unsigned int)elen <= bm->tail_len + copy2) {
-+			unsigned int consumed_from_p;
++		total_ext_wire = 4U + (unsigned int)elen;
++		if (total_ext_wire < bm->tail_len ||
++		    total_ext_wire > bm->rem_ext_bytes)
++			return false;
++		consumed_from_p = total_ext_wire - bm->tail_len;
 +
++		if (total_ext_wire <= bm->tail_len + copy2) {
 +			nf_audit_parse_tls_one_ext(etype, stitch + 4U, elen, out);
-+			if (out->has_sni)
-+				return true;
-+			if (4U + (unsigned int)elen < bm->tail_len)
-+				return false;
-+			consumed_from_p = 4U + (unsigned int)elen - bm->tail_len;
-+			if (consumed_from_p >= avail ||
-+			    4U + (unsigned int)elen >= bm->rem_ext_bytes)
-+				return out->has_sni;
-+			p += consumed_from_p;
-+			avail -= consumed_from_p;
-+			nf_audit_walk_tls_exts(p, avail,
-+					       bm->rem_ext_bytes - (4U + elen),
-+					       out);
-+			out->need_p2 = false;
-+			return out->has_sni;
++		} else if (etype == 0x0000U || consumed_from_p > avail) {
++			return false;
 +		}
-+		return false;
++
++		if (consumed_from_p < avail &&
++		    total_ext_wire < bm->rem_ext_bytes) {
++			nf_audit_walk_tls_exts(p + consumed_from_p,
++					       avail - consumed_from_p,
++					       bm->rem_ext_bytes - total_ext_wire,
++					       out);
++		}
++		out->need_p2 = false;
++		return out->has_sni;
 +	}
 +
 +	nf_audit_walk_tls_exts(p, avail, bm->rem_ext_bytes, out);
@@ -9607,13 +9749,61 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	return out->has_sni;
 +}
 +
-+/* Parse TCP TLS record(s) at payload start */
++/*
++ * Parse TCP TLS record(s) at payload start. Zero-copy on standard single-record
++ * ClientHello; coalesces up to 8 consecutive 0x16 Handshake records into
++ * coalesce_buf when TLS record-splitting tools fragment the ClientHello.
++ */
 +static bool nf_audit_parse_tcp_tls(const u8 *p, unsigned int len,
++				   u8 *coalesce_buf,
 +				   struct nf_audit_tls_parsed *out)
 +{
-+	if (len < 49U || p[0] != 0x16U || p[1] != 0x03U || p[2] > 0x04U)
++	unsigned int rlen0;
++
++	if (len < 6U || p[0] != 0x16U || p[1] != 0x03U || p[2] > 0x04U)
 +		return false;
-+	return nf_audit_parse_client_hello(p + 5U, len - 5U, out);
++	rlen0 = get_unaligned_be16(p + 3U);
++	if (!rlen0)
++		return false;
++
++	if (len <= 5U + rlen0) {
++		if (len < 49U)
++			return false;
++		return nf_audit_parse_client_hello(p + 5U, len - 5U, out);
++	}
++
++	if (!coalesce_buf)
++		return len >= 49U &&
++		       nf_audit_parse_client_hello(p + 5U, rlen0, out);
++
++	{
++		unsigned int pos = 0U, total = 0U, recs = 0U;
++
++		while (pos + 5U <= len && recs < 8U &&
++		       total < NF_AUDIT_CRYPTO_BUF_LEN) {
++			unsigned int rlen, avail_rec, take;
++
++			if (p[pos] != 0x16U || p[pos + 1U] != 0x03U ||
++			    p[pos + 2U] > 0x04U)
++				break;
++			rlen = get_unaligned_be16(p + pos + 3U);
++			if (!rlen)
++				break;
++			pos += 5U;
++			avail_rec = min_t(unsigned int, rlen, len - pos);
++			take = min_t(unsigned int, avail_rec,
++				     NF_AUDIT_CRYPTO_BUF_LEN - total);
++			memcpy(coalesce_buf + total, p + pos, take);
++			total += take;
++			pos += avail_rec;
++			recs++;
++			if (avail_rec < rlen)
++				break;
++		}
++		if (total < 44U)
++			return false;
++		return nf_audit_parse_client_hello(coalesce_buf, total, out);
++	}
 +}
 +
 +/* Parse HTTP/1.x request method, sanitized URI path, and Host header */
@@ -9659,7 +9849,7 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +
 +	pos = line_end;
 +	while (pos + 6U < len) {
-+		unsigned int hstart, hend;
++		unsigned int hstart, hend, htrim;
 +
 +		while (pos < len && (p[pos] == '\r' || p[pos] == '\n'))
 +			pos++;
@@ -9674,9 +9864,15 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +			hstart = pos + 5U;
 +			while (hstart < hend && (p[hstart] == ' ' || p[hstart] == '\t'))
 +				hstart++;
-+			hlen = hend - hstart;
-+			/* Strip optional :port suffix (IPv4/domain) */
-+			if (hlen > 0U && p[hstart] != '[') {
++			htrim = hend;
++			while (htrim > hstart &&
++			       (p[htrim - 1U] == ' ' || p[htrim - 1U] == '\t'))
++				htrim--;
++			hlen = htrim - hstart;
++			if (hlen > 0U && p[hstart] == '[') {
++				nf_audit_sanitize_ipv6_host(p + hstart, hlen,
++							    host_out, host_sz);
++			} else if (hlen > 0U) {
 +				unsigned int k;
 +
 +				for (k = 0; k < hlen; k++) {
@@ -9685,8 +9881,9 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +						break;
 +					}
 +				}
++				nf_audit_sanitize_host(p + hstart, hlen,
++						       host_out, host_sz);
 +			}
-+			nf_audit_sanitize_host(p + hstart, hlen, host_out, host_sz);
 +			break;
 +		}
 +		pos = hend;
@@ -9810,10 +10007,12 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +
 +	hmac_sha256_preparekey(&prk, cli_sec, sizeof(cli_sec));
 +	if (is_v2) {
-+		nf_audit_hkdf_expand_label(&prk, "quic v2 key", 11U, 16U, key_out);
-+		nf_audit_hkdf_expand_label(&prk, "quic v2 iv", 10U, 12U, iv_out);
-+		nf_audit_hkdf_expand_label(&prk, "quic v2 hp", 10U, 16U, hp_out);
++		/* RFC 9369 Section 3.2 exact HKDF labels ("quicv2 *") */
++		nf_audit_hkdf_expand_label(&prk, "quicv2 key", 10U, 16U, key_out);
++		nf_audit_hkdf_expand_label(&prk, "quicv2 iv", 9U, 12U, iv_out);
++		nf_audit_hkdf_expand_label(&prk, "quicv2 hp", 9U, 16U, hp_out);
 +	} else {
++		/* RFC 9001 Section 5.1/5.2 exact HKDF labels ("quic *") */
 +		nf_audit_hkdf_expand_label(&prk, "quic key", 8U, 16U, key_out);
 +		nf_audit_hkdf_expand_label(&prk, "quic iv", 7U, 12U, iv_out);
 +		nf_audit_hkdf_expand_label(&prk, "quic hp", 7U, 16U, hp_out);
@@ -9824,25 +10023,39 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	memzero_explicit(cli_sec, sizeof(cli_sec));
 +}
 +
-+/* RFC 9001 Appendix A.1 official test vector verification */
++/* Dual RFC 9001 Appendix A.1 (v1) & RFC 9369 Appendix A.1 (v2) boot self-test */
 +static void nf_audit_crypto_init_once(void)
 +{
-+	static const u8 rfc9001_dcid[8] = {
++	static const u8 rfc_dcid[8] = {
 +		0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08
 +	};
-+	static const u8 exp_key[16] = {
++	static const u8 exp_v1_key[16] = {
 +		0x1f, 0x36, 0x96, 0x13, 0xdd, 0x76, 0xd5, 0x46,
 +		0x77, 0x30, 0xef, 0xcb, 0xe3, 0xb1, 0xa2, 0x2d
 +	};
-+	static const u8 exp_iv[12] = {
++	static const u8 exp_v1_iv[12] = {
 +		0xfa, 0x04, 0x4b, 0x2f, 0x42, 0xa3, 0xfd, 0x3b,
 +		0x46, 0xfb, 0x25, 0x5c
 +	};
-+	static const u8 exp_hp[16] = {
++	static const u8 exp_v1_hp[16] = {
 +		0x9f, 0x50, 0x44, 0x9e, 0x04, 0xa0, 0xe8, 0x10,
 +		0x28, 0x3a, 0x1e, 0x99, 0x33, 0xad, 0xed, 0xd2
 +	};
-+	u8 k[16], iv[12], hp[16];
++	static const u8 exp_v2_key[16] = {
++		0x8b, 0x1a, 0x0b, 0xc1, 0x21, 0x28, 0x42, 0x90,
++		0xa2, 0x9e, 0x09, 0x71, 0xb5, 0xcd, 0x04, 0x5d
++	};
++	static const u8 exp_v2_iv[12] = {
++		0x91, 0xf7, 0x3e, 0x23, 0x51, 0xd8, 0xfa, 0x91,
++		0x66, 0x0e, 0x90, 0x9f
++	};
++	static const u8 exp_v2_hp[16] = {
++		0x45, 0xb9, 0x5e, 0x15, 0x23, 0x5d, 0x6f, 0x45,
++		0xa6, 0xb1, 0x9c, 0xbc, 0xb0, 0x29, 0x4b, 0xa9
++	};
++	u8 k1[16], iv1[12], hp1[16];
++	u8 k2[16], iv2[12], hp2[16];
++	bool v1_ok, v2_ok;
 +
 +	if (READ_ONCE(nf_audit_crypto_ready))
 +		return;
@@ -9852,14 +10065,24 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	hmac_sha256_preparekey(&nf_audit_quic_v2_salt_key,
 +			       quic_v2_salt_raw, sizeof(quic_v2_salt_raw));
 +
-+	nf_audit_quic_derive_keys(rfc9001_dcid, sizeof(rfc9001_dcid),
-+				  false, k, iv, hp);
-+	nf_audit_selftest_ok = (!memcmp(k, exp_key, 16) &&
-+				!memcmp(iv, exp_iv, 12) &&
-+				!memcmp(hp, exp_hp, 16));
-+	memzero_explicit(k, sizeof(k));
-+	memzero_explicit(iv, sizeof(iv));
-+	memzero_explicit(hp, sizeof(hp));
++	nf_audit_quic_derive_keys(rfc_dcid, sizeof(rfc_dcid), false,
++				  k1, iv1, hp1);
++	nf_audit_quic_derive_keys(rfc_dcid, sizeof(rfc_dcid), true,
++				  k2, iv2, hp2);
++	v1_ok = (!memcmp(k1, exp_v1_key, 16) &&
++		 !memcmp(iv1, exp_v1_iv, 12) &&
++		 !memcmp(hp1, exp_v1_hp, 16));
++	v2_ok = (!memcmp(k2, exp_v2_key, 16) &&
++		 !memcmp(iv2, exp_v2_iv, 12) &&
++		 !memcmp(hp2, exp_v2_hp, 16));
++	nf_audit_selftest_ok = (v1_ok && v2_ok);
++
++	memzero_explicit(k1, sizeof(k1));
++	memzero_explicit(iv1, sizeof(iv1));
++	memzero_explicit(hp1, sizeof(hp1));
++	memzero_explicit(k2, sizeof(k2));
++	memzero_explicit(iv2, sizeof(iv2));
++	memzero_explicit(hp2, sizeof(hp2));
 +	WRITE_ONCE(nf_audit_crypto_ready, true);
 +}
 +
@@ -9905,16 +10128,49 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	return true;
 +}
 +
++static bool nf_audit_is_quic_initial_hdr(const struct sk_buff *skb,
++					 unsigned int payload_off,
++					 unsigned int avail,
++					 bool *is_v2_out)
++{
++	u8 hdr_peek[6];
++	const u8 *hp;
++	u32 ver;
++
++	if (avail < 64U)
++		return false;
++	hp = skb_header_pointer(skb, payload_off, sizeof(hdr_peek), hdr_peek);
++	if (!hp || (hp[0] & 0xc0U) != 0xc0U || hp[5] > 20U)
++		return false;
++
++	ver = get_unaligned_be32(hp + 1U);
++	if (ver == QUIC_VERSION_V1) {
++		if ((hp[0] & 0x30U) != 0x00U)
++			return false;
++		if (is_v2_out)
++			*is_v2_out = false;
++		return true;
++	}
++	if (ver == QUIC_VERSION_V2) {
++		if ((hp[0] & 0x30U) != 0x10U)
++			return false;
++		if (is_v2_out)
++			*is_v2_out = true;
++		return true;
++	}
++	return false;
++}
++
 +static bool nf_audit_quic_take_budget(struct nf_audit_net *an)
 +{
 +	unsigned long now = jiffies;
 +	unsigned long prev = READ_ONCE(an->budget_jiffies);
 +	u32 cap = READ_ONCE(an->quic_budget_pps) ?: NF_AUDIT_DEFAULT_QUIC_BUDGET;
 +
-+	if (time_after_eq(now, prev + HZ)) {
-+		WRITE_ONCE(an->budget_jiffies, now);
++	if (time_after_eq(now, prev + HZ) &&
++	    cmpxchg(&an->budget_jiffies, prev, now) == prev)
 +		atomic_set(&an->budget_tokens, (int)cap);
-+	}
++
 +	if (atomic_dec_if_positive(&an->budget_tokens) < 0) {
 +		atomic64_inc(&an->quic_budget_skips);
 +		return false;
@@ -9930,6 +10186,7 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +/*
 + * Decrypt a QUIC v1/v2 Initial packet and reassemble CRYPTO frames starting at
 + * base_crypto_off into out_crypto[0 .. *contig_out).
++ * Caller MUST hold local_bh_disable().
 + */
 +static bool nf_audit_decrypt_quic_initial(struct nf_audit_net *an,
 +					  const struct sk_buff *skb,
@@ -9943,11 +10200,9 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	struct nf_audit_pcpu_scratch *scr;
 +	struct nf_audit_cslice slices[8];
 +	unsigned int n_slices = 0U, contig = 0U;
-+	u8 hdr_peek[6];
-+	const u8 *hp;
 +	u8 *pkt;
-+	u32 ver, pn_val = 0U;
-+	bool is_v2;
++	u32 pn_val = 0U;
++	bool is_v2 = false;
 +	unsigned int copy_len, pos, pn_offset, pn_len, pt_len, i;
 +	u8 dcid_len, scid_len;
 +	u64 token_len = 0, rem_len = 0;
@@ -9957,26 +10212,7 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	int err;
 +
 +	*contig_out = 0U;
-+	if (avail < (base_crypto_off ? 96U : 1200U))
-+		return false;
-+
-+	hp = skb_header_pointer(skb, payload_off, sizeof(hdr_peek), hdr_peek);
-+	if (!hp || (hp[0] & 0xc0U) != 0xc0U)
-+		return false;
-+
-+	ver = get_unaligned_be32(hp + 1U);
-+	if (ver == QUIC_VERSION_V1) {
-+		if ((hp[0] & 0x30U) != 0x00U)
-+			return false;
-+		is_v2 = false;
-+	} else if (ver == QUIC_VERSION_V2) {
-+		if ((hp[0] & 0x30U) != 0x10U)
-+			return false;
-+		is_v2 = true;
-+	} else {
-+		return false;
-+	}
-+	if (hp[5] > 20U)
++	if (!nf_audit_is_quic_initial_hdr(skb, payload_off, avail, &is_v2))
 +		return false;
 +
 +	if (!nf_audit_quic_take_budget(an))
@@ -10195,29 +10431,34 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		b->tail_len = tp->p2_tail_len;
 +		b->l4proto = l4proto;
 +		b->flags = tp->flags;
++		b->bm_flags = tp->p2_bm_flags;
 +		b->is_quic_v2 = is_quic_v2 ? 1U : 0U;
 +		b->tls_ver = tp->tls_ver;
++		strscpy(b->alpn, tp->alpn, sizeof(b->alpn));
 +		if (tp->p2_tail_len > 0U)
 +			memcpy(b->tail, tp->p2_tail, tp->p2_tail_len);
 +	}
 +	spin_unlock_bh(&an->bm_lock);
 +}
 +
-+static bool nf_audit_bm_take(struct nf_audit_net *an, const struct nf_conn *ct,
-+			     u8 family, const u8 peer_addr[16], u8 l4proto,
-+			     u32 tcp_seq, bool consume,
-+			     struct nf_audit_bookmark *out)
++static enum nf_audit_bm_res nf_audit_bm_lookup(struct nf_audit_net *an,
++					       const struct nf_conn *ct,
++					       u8 family,
++					       const u8 peer_addr[16],
++					       u8 l4proto, u32 tcp_seq,
++					       bool consume,
++					       struct nf_audit_bookmark *out)
 +{
 +	unsigned int set_idx, w;
 +	unsigned long now = jiffies;
 +	uintptr_t key = (uintptr_t)ct;
 +	u32 ptag = nf_audit_peer_tag(family, peer_addr);
-+	bool found = false;
++	enum nf_audit_bm_res res = NF_AUDIT_BM_NONE;
 +
 +	spin_lock_bh(&an->bm_lock);
 +	if (!an->bmarks) {
 +		spin_unlock_bh(&an->bm_lock);
-+		return false;
++		return NF_AUDIT_BM_NONE;
 +	}
 +	set_idx = (unsigned int)hash_ptr(ct, 3) * NF_AUDIT_BM_WAYS;
 +	for (w = 0; w < NF_AUDIT_BM_WAYS; w++) {
@@ -10233,8 +10474,8 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		if (l4proto == IPPROTO_TCP && tcp_seq != b->tcp_expect_seq) {
 +			/* Ignore TCP segment 1 retransmit without clearing bookmark */
 +			if ((s32)(tcp_seq - b->tcp_expect_seq) < 0) {
-+				spin_unlock_bh(&an->bm_lock);
-+				return false;
++				res = NF_AUDIT_BM_WAIT_RETX;
++				break;
 +			}
 +			b->ct_key = 0;
 +			break;
@@ -10242,11 +10483,29 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		*out = *b;
 +		if (consume)
 +			b->ct_key = 0;
-+		found = true;
++		res = NF_AUDIT_BM_FOUND;
 +		break;
 +	}
 +	spin_unlock_bh(&an->bm_lock);
-+	return found;
++	return res;
++}
++
++static void nf_audit_bm_clear(struct nf_audit_net *an, const struct nf_conn *ct)
++{
++	unsigned int set_idx, w;
++	uintptr_t key = (uintptr_t)ct;
++
++	spin_lock_bh(&an->bm_lock);
++	if (an->bmarks) {
++		set_idx = (unsigned int)hash_ptr(ct, 3) * NF_AUDIT_BM_WAYS;
++		for (w = 0; w < NF_AUDIT_BM_WAYS; w++) {
++			if (an->bmarks[set_idx + w].ct_key == key) {
++				an->bmarks[set_idx + w].ct_key = 0;
++				break;
++			}
++		}
++	}
++	spin_unlock_bh(&an->bm_lock);
 +}
 +
 +/* --- Lock-Minimized Ring Buffer Push --- */
@@ -10385,8 +10644,10 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	return true;
 +}
 +
-+static bool nf_audit_skb_l4_offset(const struct sk_buff *skb, u8 family,
-+				   u8 *l4proto_out, unsigned int *thoff_out)
++static bool nf_audit_skb_l4_offset_addrs(const struct sk_buff *skb, u8 family,
++					 u8 *l4proto_out,
++					 unsigned int *thoff_out,
++					 u8 saddr_out[16], u8 daddr_out[16])
 +{
 +	if (family == NFPROTO_IPV4) {
 +		const struct iphdr *iph;
@@ -10402,6 +10663,14 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +			return false;
 +		if (ip_is_fragment(iph))
 +			return false;
++		if (saddr_out) {
++			memset(saddr_out, 0, 16);
++			memcpy(saddr_out, &iph->saddr, 4);
++		}
++		if (daddr_out) {
++			memset(daddr_out, 0, 16);
++			memcpy(daddr_out, &iph->daddr, 4);
++		}
 +		*l4proto_out = iph->protocol;
 +		*thoff_out = (unsigned int)skb_network_offset(skb) +
 +			     (unsigned int)iph->ihl * 4U;
@@ -10418,6 +10687,10 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +					  sizeof(_ip6h), &_ip6h);
 +		if (!ip6h || ipv6_addr_is_multicast(&ip6h->daddr))
 +			return false;
++		if (saddr_out)
++			memcpy(saddr_out, &ip6h->saddr, 16);
++		if (daddr_out)
++			memcpy(daddr_out, &ip6h->daddr, 16);
 +		nexthdr = ip6h->nexthdr;
 +		thoff = ipv6_skip_exthdr(skb,
 +					 skb_network_offset(skb) + sizeof(_ip6h),
@@ -10432,11 +10705,16 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +}
 +
 +/*
-+ * Fast-path offload gate invoked from nf_flow_sqm_observe() when SQM already
-+ * returned ready==true. Holds TCP pure handshake ACK (and truncated segment 1
-+ * of a 2-segment Post-Quantum TLS ClientHello) in slowpath for 1 packet so
-+ * NF_INET_FORWARD (NF_IP_PRI_FILTER + 1) observes the L7 payload on the exact
-+ * packet that enters ZCAM hardware offload.
++ * Fast-path offload gate invoked from nf_flow_sqm_observe() (BH disabled) when
++ * SQM already returned ready==true.
++ *   1. Holds WAIT_P2 flows (both TCP and UDP, up to 3 packets) so packet 2
++ *      reaches NF_INET_FORWARD (NF_IP_PRI_FILTER + 1), stitches Post-Quantum
++ *      SNI, feeds NPU-SQM ct->mark, and transitions to NF_AUDIT_ST_DONE.
++ *   2. Holds packet 1 of QUIC v1/v2 Initial handshakes (when quic_decrypt=1)
++ *      so pri +1 decrypts QUIC SNI and feeds NPU-SQM ct->mark before packet 2
++ *      offloads into NPU ZCAM (non-QUIC UDP still offloads on packet 1!).
++ *   3. Holds pure TCP handshake ACKs, multi-record split TLS ClientHellos, and
++ *      segment 1 of truncated 2-segment TCP ClientHellos.
 + */
 +bool nf_flow_audit_allow_offload(struct net *net, struct sk_buff *skb,
 +				 struct nf_conn *ct, unsigned int thoff)
@@ -10452,12 +10730,38 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	if (st == NF_AUDIT_ST_DONE)
 +		return true;
 +
-+	l4proto = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum;
-+	if (l4proto != IPPROTO_TCP)
-+		return true;
-+
 +	cnt = nf_audit_ct_get_cnt(ct);
-+	if (cnt >= 3U)
++	if (st == NF_AUDIT_ST_WAIT_P2) {
++		if (cnt < 3U) {
++			nf_audit_ct_set_state(ct, NF_AUDIT_ST_WAIT_P2, cnt + 1U);
++			return false;
++		}
++		nf_audit_ct_set_state(ct, NF_AUDIT_ST_DONE, 3U);
++		return true;
++	}
++
++	l4proto = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum;
++	if (l4proto == IPPROTO_UDP) {
++		struct nf_audit_net *an;
++
++		if (st != NF_AUDIT_ST_INIT || cnt != 0U)
++			return true;
++		an = READ_ONCE(net->ft.audit);
++		if (!an ||
++		    !(READ_ONCE(an->cfg_flags) & ZTE_NPU_AUDIT_CFG_F_QUIC_DECRYPT))
++			return true;
++		if (skb->len <= thoff + sizeof(struct udphdr))
++			return true;
++		payload_off = thoff + sizeof(struct udphdr);
++		if (nf_audit_is_quic_initial_hdr(skb, payload_off,
++						 skb->len - payload_off, NULL)) {
++			nf_audit_ct_set_state(ct, NF_AUDIT_ST_HOLD, 1U);
++			return false;
++		}
++		return true;
++	}
++
++	if (l4proto != IPPROTO_TCP || cnt >= 3U)
 +		return true;
 +
 +	tcph = skb_header_pointer(skb, thoff, sizeof(_tcph), &_tcph);
@@ -10473,38 +10777,43 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		return true;
 +	}
 +
-+	/* If already waiting for segment 2, allow offload right on segment 2! */
-+	if (st == NF_AUDIT_ST_WAIT_P2)
-+		return true;
-+
 +	avail = skb->len - payload_off;
-+	if (avail >= 64U) {
++	if (avail >= 49U) {
 +		u8 hdr[9];
 +		const u8 *hp = skb_header_pointer(skb, payload_off, sizeof(hdr), hdr);
 +
-+		if (hp && hp[0] == 0x16U && hp[1] == 0x03U &&
-+		    hp[2] <= 0x04U && hp[5] == 0x01U) {
-+			unsigned int ch_len = ((unsigned int)hp[6] << 16) |
-+					      ((unsigned int)hp[7] << 8) |
-+					      (unsigned int)hp[8];
++		if (hp && hp[0] == 0x16U && hp[1] == 0x03U && hp[2] <= 0x04U) {
++			unsigned int rlen0 = get_unaligned_be16(hp + 3U);
 +
-+			/* Only peek SNI if ClientHello actually exceeds segment 1 */
-+			if (9U + ch_len > avail && cnt < 3U) {
-+				struct nf_audit_pcpu_scratch *scr =
-+					this_cpu_ptr(&nf_audit_scratch);
-+				struct nf_audit_tls_parsed tp;
-+				unsigned int clen = min_t(unsigned int, avail,
-+							  NF_AUDIT_PKT_SCRATCH_LEN);
-+				const u8 *p;
++			/* Multi-record split TLS: hold 1 packet so pri +1 coalesces & feeds SQM */
++			if (rlen0 > 0U && 5U + rlen0 < avail && cnt < 2U) {
++				nf_audit_ct_set_state(ct, NF_AUDIT_ST_HOLD, cnt + 1U);
++				return false;
++			}
++			if (hp[5] == 0x01U) {
++				unsigned int ch_len = ((unsigned int)hp[6] << 16) |
++						      ((unsigned int)hp[7] << 8) |
++						      (unsigned int)hp[8];
 +
-+				if (skb_headlen(skb) >= payload_off + clen)
-+					p = skb->data + payload_off;
-+				else
-+					p = skb_header_pointer(skb, payload_off,
-+							       clen, scr->pkt);
-+				if (p && nf_audit_parse_tcp_tls(p, clen, &tp) &&
-+				    tp.need_p2 && !tp.has_sni)
-+					return false;
++				/* Truncated 2-packet ClientHello: peek if SNI missing in P1 */
++				if (9U + ch_len > avail && cnt < 3U) {
++					struct nf_audit_pcpu_scratch *scr =
++						this_cpu_ptr(&nf_audit_scratch);
++					struct nf_audit_tls_parsed tp;
++					unsigned int clen = min_t(unsigned int, avail,
++								  NF_AUDIT_PKT_SCRATCH_LEN);
++					const u8 *p;
++
++					if (skb_headlen(skb) >= payload_off + clen)
++						p = skb->data + payload_off;
++					else
++						p = skb_header_pointer(skb, payload_off,
++								       clen, scr->pkt);
++					if (p && nf_audit_parse_tcp_tls(p, clen,
++									scr->crypto, &tp) &&
++					    tp.need_p2 && !tp.has_sni)
++						return false;
++				}
 +			}
 +		}
 +	}
@@ -10545,8 +10854,6 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	rec.action = ZTE_NPU_AUDIT_ACT_SQM_BLOCK;
 +	rec.sqm_cat_id = cat_id;
 +	rec.sqm_app_id = app_id;
-+	if (mac && is_valid_ether_addr(mac))
-+		ether_addr_copy(rec.mac, mac);
 +	if (orig->src.l3num == NFPROTO_IPV4) {
 +		memcpy(rec.lan_addr, &orig->src.u3.ip, 4);
 +		memcpy(rec.peer_addr, &orig->dst.u3.ip, 4);
@@ -10556,42 +10863,35 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	}
 +	rec.lan_port = ntohs(orig->src.u.all);
 +	rec.peer_port = ntohs(orig->dst.u.all);
++	if (mac && is_valid_ether_addr(mac))
++		ether_addr_copy(rec.mac, mac);
++	else
++		nf_flow_sqm_lookup_client_info(net, ct, orig->src.l3num,
++					       rec.lan_addr, rec.mac,
++					       NULL, NULL);
 +
 +	nf_audit_ring_push(an, &rec);
 +}
 +
-+/* Post-fw4 NF_INET_FORWARD hook (NF_IP_PRI_FILTER + 1): zero false ALLOW logs */
-+static unsigned int nf_audit_hook_forward(void *priv, struct sk_buff *skb,
-+					  const struct nf_hook_state *state)
++/* Inner BH-disabled forward worker (CONFIG_PREEMPT_LAZY per-CPU scratch safe) */
++static unsigned int __nf_audit_hook_forward(struct nf_audit_net *an, u32 cfg,
++					    struct net *net,
++					    struct sk_buff *skb,
++					    const struct nf_hook_state *state,
++					    struct nf_conn *ct,
++					    enum ip_conntrack_info ctinfo,
++					    u8 st)
 +{
-+	struct net *net = state->net;
-+	struct nf_audit_net *an;
-+	enum ip_conntrack_info ctinfo;
-+	struct nf_conn *ct;
-+	u8 st, family = 0, l4proto = 0, pkt_l4 = 0, cat_id = 0;
++	u8 family = 0, l4proto = 0, pkt_l4 = 0, cat_id = 0;
 +	u16 app_id = 0, lan_port = 0, peer_port = 0;
 +	u8 lan_addr[16], peer_addr[16], mac[ETH_ALEN];
 +	bool pkt_from_lan = false, has_mac = false;
 +	unsigned int thoff = 0, payload_off = 0, avail = 0;
-+	u32 cfg, tcp_seq = 0;
++	u32 tcp_seq = 0;
 +	struct zte_npu_audit_rec rec;
 +
-+	an = READ_ONCE(net->ft.audit);
-+	if (unlikely(!an))
-+		return NF_ACCEPT;
-+	cfg = READ_ONCE(an->cfg_flags);
-+	if (unlikely(!(cfg & ZTE_NPU_AUDIT_CFG_F_ENABLED)))
-+		return NF_ACCEPT;
-+
-+	ct = nf_ct_get(skb, &ctinfo);
-+	if (!ct || ctinfo == IP_CT_UNTRACKED || nf_ct_is_template(ct))
-+		return NF_ACCEPT;
-+
-+	st = nf_audit_ct_get_st(ct);
-+	if (likely(st == NF_AUDIT_ST_DONE))
-+		return NF_ACCEPT;
-+
-+	if (!nf_audit_skb_l4_offset(skb, state->pf, &pkt_l4, &thoff))
++	if (!nf_audit_skb_l4_offset_addrs(skb, state->pf, &pkt_l4, &thoff,
++					  NULL, NULL))
 +		return NF_ACCEPT;
 +	if (pkt_l4 != IPPROTO_TCP && pkt_l4 != IPPROTO_UDP) {
 +		nf_audit_ct_set_state(ct, NF_AUDIT_ST_DONE, 3U);
@@ -10629,6 +10929,10 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		}
 +	}
 +
++	/* Server reply arriving while still waiting for Client Packet 2: keep waiting */
++	if (st == NF_AUDIT_ST_WAIT_P2 && !pkt_from_lan)
++		return NF_ACCEPT;
++
 +	avail = skb->len - payload_off;
 +	memset(&rec, 0, sizeof(rec));
 +	rec.family = (family == NFPROTO_IPV4) ? AF_INET : AF_INET6;
@@ -10655,14 +10959,17 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		struct nf_audit_bookmark bm;
 +		struct nf_audit_pcpu_scratch *scr = this_cpu_ptr(&nf_audit_scratch);
 +		struct nf_audit_tls_parsed tp;
++		enum nf_audit_bm_res bm_res;
 +
-+		if (!pkt_from_lan) {
++		bm_res = nf_audit_bm_lookup(an, ct, family, peer_addr, l4proto,
++					    tcp_seq, l4proto == IPPROTO_TCP,
++					    &bm);
++		if (bm_res == NF_AUDIT_BM_WAIT_RETX)
++			return NF_ACCEPT;
++		if (bm_res == NF_AUDIT_BM_NONE) {
 +			nf_audit_ct_set_state(ct, NF_AUDIT_ST_DONE, 3U);
 +			return NF_ACCEPT;
 +		}
-+		if (!nf_audit_bm_take(an, ct, family, peer_addr, l4proto,
-+				      tcp_seq, true, &bm))
-+			return NF_ACCEPT;
 +
 +		if (l4proto == IPPROTO_TCP) {
 +			unsigned int clen = min_t(unsigned int, avail,
@@ -10680,12 +10987,28 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +			unsigned int contig = 0U;
 +			bool is_v2 = false;
 +
-+			if (nf_audit_decrypt_quic_initial(an, skb, payload_off,
-+							  avail, bm.quic_crypto_off,
-+							  scr->crypto, &contig, &is_v2))
-+				nf_audit_resume_p2_exts(&bm, scr->crypto, contig, &tp);
-+			else
++			if (!nf_audit_decrypt_quic_initial(an, skb, payload_off,
++							   avail, bm.quic_crypto_off,
++							   scr->crypto, &contig,
++							   &is_v2)) {
++				u8 cnt = nf_audit_ct_get_cnt(ct);
++
++				/* Ignore QUIC P1 retransmit or 0-RTT packet while cnt < 3 */
++				if (cnt < 3U) {
++					nf_audit_ct_set_state(ct,
++							      NF_AUDIT_ST_WAIT_P2,
++							      cnt + 1U);
++					return NF_ACCEPT;
++				}
++				nf_audit_bm_clear(an, ct);
 +				memset(&tp, 0, sizeof(tp));
++				tp.tls_ver = bm.tls_ver;
++				tp.flags = bm.flags;
++				strscpy(tp.alpn, bm.alpn, sizeof(tp.alpn));
++			} else {
++				nf_audit_bm_clear(an, ct);
++				nf_audit_resume_p2_exts(&bm, scr->crypto, contig, &tp);
++			}
 +			rec.l7proto = ZTE_NPU_AUDIT_L7_QUIC;
 +			if (bm.is_quic_v2 || is_v2)
 +				rec.flags |= ZTE_NPU_AUDIT_F_QUIC_V2;
@@ -10744,12 +11067,12 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +			      skb_header_pointer(skb, payload_off, clen, scr->pkt);
 +		struct nf_audit_tls_parsed tp;
 +
-+		if (p && nf_audit_parse_tcp_tls(p, clen, &tp)) {
++		if (p && nf_audit_parse_tcp_tls(p, clen, scr->crypto, &tp)) {
 +			if (tp.need_p2 && !tp.has_sni) {
 +				nf_audit_bm_save(an, ct, family, peer_addr,
 +						 IPPROTO_TCP, tcp_seq + avail,
 +						 0U, false, &tp);
-+				nf_audit_ct_set_state(ct, NF_AUDIT_ST_WAIT_P2, 2U);
++				nf_audit_ct_set_state(ct, NF_AUDIT_ST_WAIT_P2, 1U);
 +				return NF_ACCEPT;
 +			}
 +			rec.l7proto = ZTE_NPU_AUDIT_L7_TLS;
@@ -10838,33 +11161,88 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	return NF_ACCEPT;
 +}
 +
-+/* Router-local DNS hook (dnsmasq @ 192.168.x.1:53 / IPv6:53); 3ns exit for non-53 */
-+static unsigned int nf_audit_hook_local_in(void *priv, struct sk_buff *skb,
-+					   const struct nf_hook_state *state)
++/* Post-fw4 NF_INET_FORWARD hook (NF_IP_PRI_FILTER + 1): zero false ALLOW logs */
++static unsigned int nf_audit_hook_forward(void *priv, struct sk_buff *skb,
++					  const struct nf_hook_state *state)
 +{
 +	struct net *net = state->net;
 +	struct nf_audit_net *an;
-+	u8 l4proto = 0;
++	enum ip_conntrack_info ctinfo;
++	struct nf_conn *ct;
++	unsigned int verdict;
++	u32 cfg;
++	u8 st;
++
++	(void)priv;
++	an = READ_ONCE(net->ft.audit);
++	if (unlikely(!an))
++		return NF_ACCEPT;
++	cfg = READ_ONCE(an->cfg_flags);
++	if (unlikely(!(cfg & ZTE_NPU_AUDIT_CFG_F_ENABLED)))
++		return NF_ACCEPT;
++
++	ct = nf_ct_get(skb, &ctinfo);
++	if (!ct || ctinfo == IP_CT_UNTRACKED || nf_ct_is_template(ct))
++		return NF_ACCEPT;
++
++	st = nf_audit_ct_get_st(ct);
++	if (likely(st == NF_AUDIT_ST_DONE))
++		return NF_ACCEPT;
++
++	local_bh_disable();
++	verdict = __nf_audit_hook_forward(an, cfg, net, skb, state,
++					  ct, ctinfo, st);
++	local_bh_enable();
++	return verdict;
++}
++
++static bool nf_audit_local_dns_check_dnat(const struct sk_buff *skb,
++					  u8 pf, u8 l4proto,
++					  u8 peer_addr[16], u16 *dport_out)
++{
++	enum ip_conntrack_info ctinfo;
++	const struct nf_conntrack_tuple *orig;
++	const struct nf_conn *ct;
++
++	ct = nf_ct_get(skb, &ctinfo);
++	if (!ct || ctinfo == IP_CT_UNTRACKED || nf_ct_is_template(ct))
++		return false;
++	if (CTINFO2DIR(ctinfo) != IP_CT_DIR_ORIGINAL ||
++	    !(ct->status & IPS_DST_NAT))
++		return false;
++
++	orig = &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
++	if (orig->src.l3num != pf || orig->dst.protonum != l4proto ||
++	    orig->dst.u.all != htons(53))
++		return false;
++
++	memset(peer_addr, 0, 16);
++	if (pf == NFPROTO_IPV4)
++		memcpy(peer_addr, &orig->dst.u3.ip, 4);
++	else
++		memcpy(peer_addr, &orig->dst.u3.in6, 16);
++	*dport_out = 53U;
++	return true;
++}
++
++/* Inner BH-disabled router-local DNS worker (dnsmasq :53 + DNAT DNS_HIJACK) */
++static unsigned int __nf_audit_hook_local_in(struct nf_audit_net *an,
++					     struct net *net,
++					     struct sk_buff *skb,
++					     const struct nf_hook_state *state)
++{
++	u8 l4proto = 0, saddr[16], daddr[16];
 +	unsigned int thoff = 0, payload_off = 0, avail, clen;
-+	u16 sport = 0, dport = 0, qtype = 0;
++	u16 sport = 0, dport = 0, raw_dport = 0, qtype = 0;
 +	struct nf_audit_pcpu_scratch *scr;
 +	const u8 *p;
 +	struct zte_npu_audit_rec rec;
 +
-+	an = READ_ONCE(net->ft.audit);
-+	if (unlikely(!an ||
-+		     !(READ_ONCE(an->cfg_flags) &
-+		       (ZTE_NPU_AUDIT_CFG_F_ENABLED | ZTE_NPU_AUDIT_CFG_F_LOG_DNS)) ||
-+		     (READ_ONCE(an->cfg_flags) &
-+		      (ZTE_NPU_AUDIT_CFG_F_ENABLED | ZTE_NPU_AUDIT_CFG_F_LOG_DNS)) !=
-+		     (ZTE_NPU_AUDIT_CFG_F_ENABLED | ZTE_NPU_AUDIT_CFG_F_LOG_DNS)))
++	if (nf_flow_sqm_is_wan_dev(net, state->in))
 +		return NF_ACCEPT;
 +
-+	if (!state->in || (state->in->flags & IFF_LOOPBACK) ||
-+	    nf_flow_sqm_is_wan_dev(net, state->in))
-+		return NF_ACCEPT;
-+
-+	if (!nf_audit_skb_l4_offset(skb, state->pf, &l4proto, &thoff))
++	if (!nf_audit_skb_l4_offset_addrs(skb, state->pf, &l4proto, &thoff,
++					  saddr, daddr))
 +		return NF_ACCEPT;
 +
 +	if (l4proto == IPPROTO_UDP) {
@@ -10872,21 +11250,35 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +		const struct udphdr *udph;
 +
 +		udph = skb_header_pointer(skb, thoff, sizeof(_udph), &_udph);
-+		if (!udph || udph->dest != htons(53))
++		if (!udph)
 +			return NF_ACCEPT;
++		raw_dport = ntohs(udph->dest);
++		if (raw_dport == 53U) {
++			dport = 53U;
++		} else if (!nf_audit_local_dns_check_dnat(skb, state->pf,
++							  IPPROTO_UDP,
++							  daddr, &dport)) {
++			return NF_ACCEPT;
++		}
 +		sport = ntohs(udph->source);
-+		dport = 53U;
 +		payload_off = thoff + sizeof(_udph);
 +	} else if (l4proto == IPPROTO_TCP) {
 +		struct tcphdr _tcph;
 +		const struct tcphdr *tcph;
 +
 +		tcph = skb_header_pointer(skb, thoff, sizeof(_tcph), &_tcph);
-+		if (!tcph || tcph->dest != htons(53) || tcph->doff < 5U ||
++		if (!tcph || tcph->doff < 5U ||
 +		    tcph->syn || tcph->fin || tcph->rst)
 +			return NF_ACCEPT;
++		raw_dport = ntohs(tcph->dest);
++		if (raw_dport == 53U) {
++			dport = 53U;
++		} else if (!nf_audit_local_dns_check_dnat(skb, state->pf,
++							  IPPROTO_TCP,
++							  daddr, &dport)) {
++			return NF_ACCEPT;
++		}
 +		sport = ntohs(tcph->source);
-+		dport = 53U;
 +		payload_off = thoff + (unsigned int)tcph->doff * 4U;
 +	} else {
 +		return NF_ACCEPT;
@@ -10918,18 +11310,8 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	rec.lan_port = sport;
 +	rec.peer_port = dport;
 +	rec.aux_u16 = qtype;
-+
-+	if (state->pf == NFPROTO_IPV4) {
-+		const struct iphdr *iph = ip_hdr(skb);
-+
-+		memcpy(rec.lan_addr, &iph->saddr, 4);
-+		memcpy(rec.peer_addr, &iph->daddr, 4);
-+	} else {
-+		const struct ipv6hdr *ip6h = ipv6_hdr(skb);
-+
-+		memcpy(rec.lan_addr, &ip6h->saddr, 16);
-+		memcpy(rec.peer_addr, &ip6h->daddr, 16);
-+	}
++	memcpy(rec.lan_addr, saddr, 16);
++	memcpy(rec.peer_addr, daddr, 16);
 +
 +	if (!nf_audit_extract_skb_mac(skb, state->in, true, rec.mac))
 +		nf_flow_sqm_lookup_client_info(net, NULL, state->pf,
@@ -10938,6 +11320,33 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +
 +	nf_audit_ring_push(an, &rec);
 +	return NF_ACCEPT;
++}
++
++static unsigned int nf_audit_hook_local_in(void *priv, struct sk_buff *skb,
++					   const struct nf_hook_state *state)
++{
++	struct net *net = state->net;
++	struct nf_audit_net *an;
++	unsigned int verdict;
++	u32 cfg;
++
++	(void)priv;
++	an = READ_ONCE(net->ft.audit);
++	if (unlikely(!an))
++		return NF_ACCEPT;
++	cfg = READ_ONCE(an->cfg_flags);
++	if (unlikely((cfg & (ZTE_NPU_AUDIT_CFG_F_ENABLED |
++			     ZTE_NPU_AUDIT_CFG_F_LOG_DNS)) !=
++		     (ZTE_NPU_AUDIT_CFG_F_ENABLED |
++		      ZTE_NPU_AUDIT_CFG_F_LOG_DNS)))
++		return NF_ACCEPT;
++	if (!state->in || (state->in->flags & IFF_LOOPBACK))
++		return NF_ACCEPT;
++
++	local_bh_disable();
++	verdict = __nf_audit_hook_local_in(an, net, skb, state);
++	local_bh_enable();
++	return verdict;
 +}
 +
 +static const struct nf_hook_ops nf_audit_hooks[] = {
@@ -11019,6 +11428,7 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	spin_lock_bh(&an->ring_lock);
 +	req->write_seq = an->write_seq;
 +	req->dropped_ring = an->dropped_ring;
++	req->ring_capacity = an->ring ? NF_AUDIT_RING_SIZE : 0U;
 +	spin_unlock_bh(&an->ring_lock);
 +	req->total_events = (u64)atomic64_read(&an->total_events);
 +	req->dns_hits = (u64)atomic64_read(&an->dns_hits);
@@ -11027,7 +11437,6 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +	req->quic_hits = (u64)atomic64_read(&an->quic_hits);
 +	req->quic_budget_skips = (u64)atomic64_read(&an->quic_budget_skips);
 +	req->sqm_block_hits = (u64)atomic64_read(&an->sqm_block_hits);
-+	req->ring_capacity = an->ring ? NF_AUDIT_RING_SIZE : 0U;
 +	req->selftest_ok = nf_audit_selftest_ok ? 1U : 0U;
 +}
 +
@@ -11107,6 +11516,18 @@ Subject: [PATCH] netfilter: flowtable: smart SQM classification, BT learning and
 +					ARRAY_SIZE(nf_audit_hooks));
 +				if (ret) {
 +					WRITE_ONCE(an->cfg_flags, 0U);
++					if (new_ring) {
++						spin_lock_bh(&an->ring_lock);
++						an->ring = NULL;
++						spin_unlock_bh(&an->ring_lock);
++						kvfree(new_ring);
++					}
++					if (new_bm) {
++						spin_lock_bh(&an->bm_lock);
++						an->bmarks = NULL;
++						spin_unlock_bh(&an->bm_lock);
++						kvfree(new_bm);
++					}
 +					mutex_unlock(&an->ctl_mutex);
 +					return ret;
 +				}
