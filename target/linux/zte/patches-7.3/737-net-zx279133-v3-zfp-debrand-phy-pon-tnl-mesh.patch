@@ -5258,13 +5258,14 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
   */
  
  #include <linux/debugfs.h>
-@@ -100,6 +100,27 @@
+@@ -100,6 +100,28 @@
   * Check DT ge-ports / sg351-ge-ports for an enabled port@0 (reg = <0>), which
   * maps to SMAC0 / HW Port 1 / internal GE PHY 10 in zx279133-ge.c.
   */
 +static bool zx279133_usb_dt_has_host(void)
 +{
 +	static const char * const usb_compats[] = {
++		"zte,zx279133-xhci",
 +		"generic-xhci",
 +		"xhci-platform",
 +		"snps,dwc3",
@@ -5286,7 +5287,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  static bool zx279133_usb_dt_uses_smac0(const struct zx279133_eth *eth)
  {
  	struct device_node *ge_np, *child;
-@@ -138,7 +159,7 @@
+@@ -138,7 +160,7 @@
  	if (!eth || !eth->multi_port_mode || eth->is_zx279132 ||
  	    eth->primary_hw_port == 1U)
  		return false;
