@@ -2238,7 +2238,7 @@ function ipv4_slash24_prefix(ip) {
 
 function clean_text_simple(v) {
 	const s = trim('' + (v || ''));
-	return replace(s, /[\x00-\x1f\x7f]/g, '');
+	return replace(s, /[[:cntrl:]]/g, '');
 }
 
 function read_lan_host_meta(ctrl_ip) {
