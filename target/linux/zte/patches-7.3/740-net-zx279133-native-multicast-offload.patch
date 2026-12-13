@@ -1741,7 +1741,7 @@ generalized ZCAM key allocation (<= 48B) and zcam_lock serialization.
  
  int zte_nppt_zcam_alloc(struct zte_nppt *np, const u8 *key, u8 selector,
  			u8 *block, u8 *cell, u8 *addr)
-@@ -874,11 +919,93 @@
+@@ -880,11 +925,93 @@
  EXPORT_SYMBOL_GPL(zte_nppt_dev_vlan_port_pon);
  EXPORT_SYMBOL_GPL(zte_nppt_dev_port);
  
@@ -1835,7 +1835,7 @@ generalized ZCAM key allocation (<= 48B) and zcam_lock serialization.
  	u32 agclk, cmd, status;
  	int i, ret;
  
-@@ -887,11 +1014,12 @@
+@@ -893,11 +1020,12 @@
  		return -EINVAL;
  
  	agclk = zx279133_pps_agclk_get(eth, ZX279133_SE_HASH_AGCLK);
@@ -1849,7 +1849,7 @@ generalized ZCAM key allocation (<= 48B) and zcam_lock serialization.
  
  	cmd = zaddr | (zblock >> 1) << 12 | (zblock & 1) << 11 |
  		zcell << 8 | ((BIT(words / 4) - 1) & 0xf) << 16;
-@@ -911,7 +1039,8 @@
+@@ -917,7 +1045,8 @@
  			dst[i] = readl(eth->pps_base + ZX279133_SE_ALG_RD_DATA +
  				       4 * (15 - i));
  
@@ -1859,7 +1859,7 @@ generalized ZCAM key allocation (<= 48B) and zcam_lock serialization.
  	zx279133_pps_agclk_put(eth, agclk);
  
  	return ret;
-@@ -4345,6 +4474,7 @@
+@@ -4351,6 +4480,7 @@
  	int ret;
  
  	/* Stop event producers before taking locks needed by the event worker. */
@@ -1867,7 +1867,7 @@ generalized ZCAM key allocation (<= 48B) and zcam_lock serialization.
  	zx279133_hosts_quiesce(np->hosts);
  	down_write(&np->eth_lock);
  	mutex_lock(&zte_nppt_devices_lock);
-@@ -4398,6 +4528,18 @@
+@@ -4404,6 +4534,18 @@
  	ret = zx279133_hosts_start(np->hosts);
  	if (ret)
  		goto fail;
@@ -1886,7 +1886,7 @@ generalized ZCAM key allocation (<= 48B) and zcam_lock serialization.
  	mutex_lock(&zte_nppt_devices_lock);
  	list_for_each_entry(quarantined, &zte_nppt_quarantined, list) {
  		if (dev_fwnode(quarantined->dev) == dev_fwnode(eth->dev)) {
-@@ -4420,6 +4562,7 @@
+@@ -4426,6 +4568,7 @@
  out_unlock:
  	mutex_unlock(&zte_nppt_devices_lock);
  	if (ret) {

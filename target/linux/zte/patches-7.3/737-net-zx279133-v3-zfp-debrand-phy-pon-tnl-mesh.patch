@@ -4091,7 +4091,16 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  int zte_nppt_flow_ready(struct zte_nppt *np);
  
  /* VID0 LAN Host format only; no VLAN-aware FDB or automatic learning ABI. */
-@@ -188,15 +194,18 @@
+@@ -149,6 +155,8 @@
+ int zte_nppt_zcam_alloc(struct zte_nppt *np, const u8 *key, u8 selector,
+ 			u8 *block, u8 *cell, u8 *addr);
+ void zte_nppt_zcam_release(struct zte_nppt *np, u8 block, u8 cell, u8 addr);
++#define ZTE_NPPT_ZCAM_SLOTS	5120U
++unsigned int zte_nppt_zcam_used(struct zte_nppt *np);
+ 
+ /* Hardware encoding is supplied by fnoffload; addresses are never exported.
+  * These preserve the existing writer semantics: zero means submitted, not
+@@ -188,15 +196,18 @@
  void zte_nppt_seddr_flow_qos_sync(struct zte_nppt *np, u16 slot,
  				  u8 queue, u16 plcr_id, bool valid);
  u64 zte_nppt_seddr_port_hits(struct zte_nppt *np);
@@ -4557,7 +4566,15 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  int zx279133_vlan_config_sync(struct zx279133_eth *eth,
 --- a/drivers/net/ethernet/zte/zx279133-host.h
 +++ b/drivers/net/ethernet/zte/zx279133-host.h
-@@ -76,4 +76,6 @@
+@@ -28,6 +28,7 @@
+ 					const u8 *mac, u16 port);
+ int zx279133_host_put(struct zx279133_host_manager *manager,
+ 		      struct zte_nppt_host *host);
++unsigned int zx279133_hosts_zcam_used(struct zx279133_host_manager *manager);
+ void zx279133_hosts_show(struct zx279133_host_manager *manager, struct seq_file *s);
+ int zx279133_nppt_topology_reset(struct zte_nppt *np);
+ struct zx279133_wifi_sta_snap;
+@@ -76,4 +77,6 @@
  			bool upload, bool download);
  void zx279133_host_watch(struct zx279133_host_manager *manager,
  			 u8 slot, const u8 *mac);
@@ -4575,7 +4592,20 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	 *  - bits 15:4  (w[0][15:4])            -> 0x24[9:0]+ : MAC rate-limit
  	 *  - w[1][22:5]                         -> 18-bit SE HW 1-bit age_idx
  	 *    (OEM np.ko:__se_hash_table_set_by_sdt_info @ 0x835e8..0x8392c)
-@@ -1317,7 +1317,7 @@
+@@ -1011,6 +1011,12 @@
+ 		   (ret && ret != -EBUSY && ret != -EAGAIN) ? ret : 0);
+ }
+ 
++unsigned int zx279133_hosts_zcam_used(struct zx279133_host_manager *manager)
++{
++	static_assert(ZX279133_ZCAM_SLOTS == ZTE_NPPT_ZCAM_SLOTS);
++	return manager ? bitmap_weight(manager->zcam_used, ZX279133_ZCAM_SLOTS) : 0;
++}
++
+ void zx279133_hosts_show(struct zx279133_host_manager *manager, struct seq_file *s)
+ {
+ 	struct zte_nppt_host *host;
+@@ -1317,7 +1323,7 @@
  			learning_ok = info->added_by_user ||
  				      br_port_flag_is_set(dev, BR_LEARNING);
  			/*
@@ -4584,7 +4614,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			 * hardware, so software br_fdb receives zero unicast
  			 * refreshes and fires ageing DEL after 300s. Preserve
  			 * active NPU bridge FDB entries across SW ageing while
-@@ -1701,7 +1701,7 @@
+@@ -1701,7 +1707,7 @@
  	/* The existing inline SDT9 row maps OEM response port bit 54 to
  	 * row bit 28 (the same 26-bit shift for adjacent action fields).
  	 * OEM mac_table_add: source enable=31, destination=30, index=32..41.
@@ -4593,7 +4623,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	 */
  	zx279133_host_entry_build_full(words, host->mac, host->port,
  				       host->l2_br_mask, slot, upload,
-@@ -1728,3 +1728,37 @@
+@@ -1728,3 +1734,37 @@
  		eth_zero_addr(manager->policy_watch[slot]);
  	spin_unlock_bh(&manager->event_lock);
  }
@@ -5674,7 +5704,20 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  {
 --- a/drivers/net/ethernet/zte/zx279133-offload-api.c
 +++ b/drivers/net/ethernet/zte/zx279133-offload-api.c
-@@ -629,17 +629,23 @@
+@@ -494,6 +494,12 @@
+ }
+ EXPORT_SYMBOL_GPL(zte_nppt_host_put);
+ 
++unsigned int zte_nppt_zcam_used(struct zte_nppt *np)
++{
++	return (np && np->hosts) ? zx279133_hosts_zcam_used(np->hosts) : 0;
++}
++EXPORT_SYMBOL_GPL(zte_nppt_zcam_used);
++
+ void zte_nppt_hosts_show(struct zte_nppt *np, struct seq_file *s)
+ {
+ 	zx279133_hosts_show(np->hosts, s);
+@@ -629,17 +635,23 @@
   * WAN port, or the transport VID of a LAN port. A LAN port switched to
   * WAN-type, a second WAN, counts as WAN; 0 when a LAN device is not one port.
   */
@@ -5699,7 +5742,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	if (pon_rc)
  		*pon_rc = 0;
  	if (!eth || !dev || !gemport)
-@@ -694,10 +700,13 @@
+@@ -694,10 +706,13 @@
  			return ZX279133_FLOW_PORT_NONE;
  		*gemport = hw_port;
  		if (eth->has_pon_port && base_dev == READ_ONCE(eth->pon_ndev)) {
@@ -5713,7 +5756,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			u8 tcont_idx = 0;
  			int hook_ret;
  
-@@ -734,21 +743,29 @@
+@@ -734,21 +749,29 @@
  					return ZX279133_FLOW_PORT_NONE;
  				}
  			}
@@ -5750,7 +5793,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			return ZX279133_FLOW_PORT_WAN;
  		}
  		if (zx279133_is_pon_hw_port(eth, hw_port)) {
-@@ -815,7 +832,7 @@
+@@ -815,7 +838,7 @@
  		       u16 *gemport)
  {
  	return zx279133_flow_dev_vlan_port(eth, dev, 0, 0, false,
@@ -5759,7 +5802,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  }
  
  enum zx279133_flow_port zte_nppt_dev_port(struct zte_nppt *np,
-@@ -829,9 +846,22 @@
+@@ -829,9 +852,22 @@
  					       u16 vid, u16 *port)
  {
  	return zx279133_flow_dev_vlan_port(np ? np->eth : NULL, dev, vid, 0,
@@ -5783,7 +5826,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  
  enum zx279133_flow_port zte_nppt_dev_vlan_port_pon(struct zte_nppt *np,
  						   struct net_device *dev,
-@@ -839,7 +869,7 @@
+@@ -839,7 +875,7 @@
  						   u8 *pon_tcont, int *pon_rc)
  {
  	return zx279133_flow_dev_vlan_port(np ? np->eth : NULL, dev, vid, pcp,
@@ -5792,7 +5835,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  }
  EXPORT_SYMBOL_GPL(zte_nppt_dev_vlan_port_pon);
  EXPORT_SYMBOL_GPL(zte_nppt_dev_port);
-@@ -1896,7 +1926,10 @@
+@@ -1896,7 +1932,10 @@
  			uc_info = pinfo;
  			continue;
  		}
@@ -5804,7 +5847,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			continue;
  		if (!is_vlan_dev(sl)) {
  			u8 wifi_vp = 0;
-@@ -2204,7 +2237,8 @@
+@@ -2204,7 +2243,8 @@
  				uc_info = pinfo;
  				continue;
  			}
@@ -5814,7 +5857,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				continue;
  			if (!is_vlan_dev(sl) && netif_running(sl) &&
  			    !zx279133_multi_dev_hw_port(eth, sl, &hw_port,
-@@ -2457,7 +2491,8 @@
+@@ -2457,7 +2497,8 @@
  
  		if (netdev_master_upper_dev_get_rcu(sl) != br ||
  		    !netif_running(sl) ||
@@ -5824,7 +5867,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			continue;
  		if (pon_ndev &&
  		    (sl == pon_ndev ||
-@@ -2524,7 +2559,8 @@
+@@ -2524,7 +2565,8 @@
  			     (is_vlan_dev(sl) &&
  			      vlan_dev_real_dev(sl) == pon_ndev)))
  				continue;
@@ -5834,7 +5877,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				continue;
  
  			flags = vinfo.flags &
-@@ -2699,7 +2735,7 @@
+@@ -2699,7 +2741,7 @@
  	}
  
  	/*
@@ -5843,7 +5886,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	 * (has_pon = false, >= 2 wired LAN ports), including br-lan when PON is
  	 * unplugged/unregistered (Issue #59) or on pure Ethernet setups.
  	 */
-@@ -3084,7 +3120,7 @@
+@@ -3084,7 +3126,7 @@
  
  /*
   * Must be called under rcu_read_lock(). Returns true when (br_dev, br_vid)
@@ -5852,7 +5895,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
   * or software-bridged optical domain) with zero L3 host router termination on
   * that bridge/VLAN, so FDB learn/ageing events on it never invalidate
   * unrelated L3 flowtable entries.
-@@ -3961,6 +3997,7 @@
+@@ -3961,6 +4003,7 @@
  {
  	struct zx279133_eth *eth;
  	struct zx279133_tun_ctx *ctx;
@@ -5860,7 +5903,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	unsigned int g, start;
  	u64 xmit_pkts = 0, xmit_bytes = 0, csum_valid = 0;
  	u64 route_hits = 0, bypass_hits = 0, ring_drops = 0, fallbacks = 0;
-@@ -3994,12 +4031,16 @@
+@@ -3994,12 +4037,16 @@
  			kfree(kcmd);
  			return -ENODEV;
  		}
@@ -5878,7 +5921,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			return ret;
  		}
  	} else if (req->op == ZTE_NPU_TUN_OP_GET) {
-@@ -4059,6 +4100,10 @@
+@@ -4059,6 +4106,10 @@
  	rcu_read_unlock();
  	mutex_unlock(&eth->datapath_lock);
  	mutex_unlock(&np->access);
@@ -5889,7 +5932,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	return 0;
  }
  EXPORT_SYMBOL_GPL(zte_nppt_tun_op);
-@@ -4483,7 +4528,7 @@
+@@ -4483,7 +4534,7 @@
  
  /*
   * OEM MAC policers use independent source/destination binding ranges
@@ -5898,7 +5941,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
   * gated solely on SDT 1 BIT(26) (mac_global), independent of global SQM.
   */
  int zte_nppt_meter_mac_get(struct zte_nppt *np,
-@@ -4656,3 +4701,38 @@
+@@ -4656,3 +4707,38 @@
  	return np && np->eth ? atomic64_read(&np->eth->rx_sqm_port_hints) : 0ULL;
  }
  EXPORT_SYMBOL_GPL(zte_nppt_seddr_port_hits);
@@ -8464,3 +8507,25 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	 * PC 7304 trap62 reason=0x17 on PKT_TYPE_NORMAL).
  	 */
  	writel(ZTE_WOE_RX_SWAP_DEFAULT, w->base + ZX133_WOE_RX_BITMAP_EN);
+--- a/drivers/net/ethernet/zte/zx279133-offload-debug.h
++++ b/drivers/net/ethernet/zte/zx279133-offload-debug.h
+@@ -480,7 +480,7 @@
+ 					tun4in6++;
+ 			}
+ 		}
+-		zx279133_diag_print(s, "submitted=%u tun4in6=%u retired=%u refused=%u uncertain=%u ikey=%u/%u stat=%u/%u age=%u/%u ddr=%u/%u full_zcam=%u hardware_reads=0\n",
++		zx279133_diag_print(s, "submitted=%u tun4in6=%u retired=%u refused=%u uncertain=%u ikey=%u/%u stat=%u/%u age=%u/%u ddr=%u/%u full_zcam=%u zcam=%u/%u hardware_reads=0\n",
+ 				    active, tun4in6, retired, refused, stale,
+ 				    bitmap_weight(o->ikey_used, ZX279133_FAST_IKEY_DEPTH),
+ 				    ZX279133_FAST_IKEY_DEPTH,
+@@ -489,7 +489,9 @@
+ 				    bitmap_weight(o->age_used, ZX279133_FAST_AGE_DEPTH),
+ 				    (unsigned int)ZX279133_FAST_AGE_DEPTH,
+ 				    o->ddr_entries, (unsigned int)ZX279133_DDR_BUCKETS,
+-				    o->fast_full_zcam_used);
++				    o->fast_full_zcam_used,
++				    zte_nppt_zcam_used(o->np),
++				    ZTE_NPPT_ZCAM_SLOTS);
+ 	}
+ 		zx279133_diag_print(s, "stat_groups=%u stats_mode=endpoint-shared group_sample_ms=3000 per_connection_bytes=not_attributed\n", o->stat_group_count);
+ 		break;
