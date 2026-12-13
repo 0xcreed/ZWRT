@@ -38,6 +38,27 @@ var callAuditClear = rpc.declare({
 	expect: { }
 });
 
+var callUciCommit = rpc.declare({
+	object: 'uci',
+	method: 'commit',
+	params: [ 'config' ]
+});
+
+var SQM_CAT_NAMES = {
+	1: '游戏对战',
+	2: '实时通话',
+	3: '直播互动',
+	4: '影音流媒',
+	5: '社交通讯',
+	6: '网页资讯',
+	7: '办公协作',
+	8: '云盘同步',
+	9: '高速下载',
+	10: '代理隧道',
+	11: 'P2P传输',
+	12: '系统控制'
+};
+
 function fmtTime(ts) {
 	if (!ts)
 		return '-';
@@ -49,6 +70,16 @@ function fmtTime(ts) {
 
 function fmtNum(n) {
 	return Number(n || 0).toLocaleString();
+}
+
+function clampInt(val, min, max, def) {
+	var n = Number(val);
+	if (!Number.isFinite(n) || String(val).trim() === '')
+		return def;
+	n = Math.round(n);
+	if (n < min) return min;
+	if (n > max) return max;
+	return n;
 }
 
 function protoBadgeClass(proto) {
@@ -70,6 +101,19 @@ function dnsQtypeLabel(qtype) {
 	return m[qtype] || (qtype ? 'TYPE' + qtype : '');
 }
 
+function resolveAuditSection(createIfMissing) {
+	if (uci.get('zte_audit', 'global'))
+		return 'global';
+	var secs = uci.sections('zte_audit', 'audit');
+	if (secs && secs.length && secs[0]['.name'])
+		return secs[0]['.name'];
+	if (createIfMissing) {
+		uci.add('zte_audit', 'audit', 'global');
+		return 'global';
+	}
+	return 'global';
+}
+
 return view.extend({
 	activeTab: 'stream',
 	filterMac: '',
@@ -78,20 +122,58 @@ return view.extend({
 	filterQuery: '',
 	autoRefresh: true,
 	lastData: null,
+	appMap: null,
+	_reqGen: 0,
+	_inFlight: false,
+	_saving: false,
+
+	parseSqmApps: function(raw) {
+		var map = {};
+		if (!raw || typeof raw !== 'object')
+			return map;
+		var list = Array.isArray(raw.apps) ? raw.apps : (Array.isArray(raw) ? raw : null);
+		if (list) {
+			list.forEach(function(it) {
+				if (it && it.id && it.name)
+					map[Number(it.id)] = String(it.name);
+			});
+		} else {
+			Object.keys(raw).forEach(function(k) {
+				var id = Number(k);
+				if (id > 0 && typeof raw[k] === 'string')
+					map[id] = raw[k];
+				else if (id > 0 && raw[k] && raw[k].name)
+					map[id] = String(raw[k].name);
+			});
+		}
+		return map;
+	},
+
+	lookupAppBadge: function(appId, catId) {
+		var aid = Number(appId || 0);
+		var cid = Number(catId || 0);
+		if (aid > 0 && this.appMap && this.appMap[aid])
+			return this.appMap[aid];
+		if (cid > 0 && SQM_CAT_NAMES[cid])
+			return SQM_CAT_NAMES[cid];
+		return '';
+	},
 
 	load: function() {
 		if (!document.getElementById('zaudit-css')) {
 			var link = document.createElement('link');
 			link.id = 'zaudit-css';
 			link.rel = 'stylesheet';
-			link.href = L.resource('zte-audit/zte-audit.css');
+			link.href = L.resource('zte-audit/zte-audit.css') + '?v=1.0.0-r2';
 			document.head.appendChild(link);
 		}
 		return Promise.all([
 			uci.load('zte_audit'),
-			L.resolveDefault(callAuditStatus(), { running: 0, enabled: 0 })
+			L.resolveDefault(callAuditStatus(), { running: 0, enabled: 0 }),
+			L.resolveDefault(fs.read_direct('/tmp/run/sqm-npu-apps.json', 'json'), null)
 		]).then(L.bind(function(res) {
 			var st = res[1] || { running: 0, enabled: 0 };
+			this.appMap = this.parseSqmApps(res[2]);
 			if (!st.running) {
 				return {
 					status: st,
@@ -119,7 +201,7 @@ return view.extend({
 		return L.resolveDefault(callAuditStatus(), { running: 0, enabled: 0 }).then(L.bind(function(st) {
 			if (!st || !st.running) {
 				return {
-					status: { running: 0, enabled: 0 },
+					status: st || { running: 0, enabled: 0 },
 					list: { records: [], total_matched: 0 },
 					clients: { clients: [] },
 					domains: { domains: [] }
@@ -140,37 +222,72 @@ return view.extend({
 		}, this));
 	},
 
+	waitAuditState: function(wantEnabled, triesLeft) {
+		var self = this;
+		return L.resolveDefault(callAuditStatus(), { running: 0, enabled: 0 }).then(function(st) {
+			var isUp = !!(st && st.running && st.enabled);
+			if (isUp === wantEnabled || triesLeft <= 0)
+				return;
+			return new Promise(function(resolve) {
+				window.setTimeout(resolve, 150);
+			}).then(function() {
+				return self.waitAuditState(wantEnabled, triesLeft - 1);
+			});
+		});
+	},
+
 	saveSettings: function(formValues) {
-		uci.set('zte_audit', 'global', 'enabled', formValues.enabled ? '1' : '0');
-		uci.set('zte_audit', 'global', 'quic_decrypt', formValues.quic_decrypt ? '1' : '0');
-		uci.set('zte_audit', 'global', 'log_dns', formValues.log_dns ? '1' : '0');
-		uci.set('zte_audit', 'global', 'log_l4', formValues.log_l4 ? '1' : '0');
-		uci.set('zte_audit', 'global', 'persist', formValues.persist ? '1' : '0');
-		uci.set('zte_audit', 'global', 'quic_budget_pps', String(formValues.quic_budget_pps || 2000));
-		uci.set('zte_audit', 'global', 'dedup_window_sec', String(formValues.dedup_window_sec || 10));
-		uci.set('zte_audit', 'global', 'max_records', String(formValues.max_records || 2048));
+		var self = this;
+		var sid = resolveAuditSection(true);
+		var wantEn = !!formValues.enabled;
+		var qpps = clampInt(formValues.quic_budget_pps, 100, 20000, 2000);
+		var dedup = clampInt(formValues.dedup_window_sec, 0, 120, 10);
+		var maxr = clampInt(formValues.max_records, 128, 4096, 2048);
+
+		this._saving = true;
+		uci.set('zte_audit', sid, 'enabled', wantEn ? '1' : '0');
+		uci.set('zte_audit', sid, 'quic_decrypt', formValues.quic_decrypt ? '1' : '0');
+		uci.set('zte_audit', sid, 'log_dns', formValues.log_dns ? '1' : '0');
+		uci.set('zte_audit', sid, 'log_l4', formValues.log_l4 ? '1' : '0');
+		uci.set('zte_audit', sid, 'persist', formValues.persist ? '1' : '0');
+		uci.set('zte_audit', sid, 'quic_budget_pps', String(qpps));
+		uci.set('zte_audit', sid, 'dedup_window_sec', String(dedup));
+		uci.set('zte_audit', sid, 'max_records', String(maxr));
 
 		return uci.save()
-			.then(function() { return uci.apply(); })
 			.then(function() {
-				return L.resolveDefault(fs.exec('/etc/init.d/zte-audit', [ 'reload' ]), null);
+				/* Direct commit avoids uci.apply() 90s rollback race (Issues #14/#40) */
+				return callUciCommit('zte_audit');
 			})
-			.then(L.bind(function() {
+			.then(function() {
+				uci.unload('zte_audit');
+				return uci.load('zte_audit');
+			})
+			.then(function() {
+				return fs.exec('/etc/init.d/zte-audit', [ 'reload' ]);
+			})
+			.then(function() {
+				return self.waitAuditState(wantEn, 6);
+			})
+			.then(function() {
+				self._saving = false;
 				ui.addNotification(null, E('p', 'NPU 行为审计配置已生效。'), 'info');
-				return this.refreshView();
-			}, this))
+				return self.refreshView(true);
+			})
 			.catch(function(err) {
+				self._saving = false;
 				ui.addNotification(null, E('p', '保存配置失败: ' + (err && err.message ? err.message : err)), 'danger');
 			});
 	},
 
 	exportCsv: function() {
+		var self = this;
 		var recs = (this.lastData && this.lastData.list && this.lastData.list.records) || [];
 		if (!recs.length) {
 			ui.addNotification(null, E('p', '当前无审计记录可导出。'), 'info');
 			return;
 		}
-		var lines = [ 'Time,Hits,ClientName,MAC,LAN_IP,LAN_Port,Proto,Action,Host,Extra,Peer_IP,Peer_Port,Flags' ];
+		var lines = [ 'Time,Hits,ClientName,MAC,LAN_IP,LAN_Port,Proto,Action,AppOrCategory,Host,Extra,Peer_IP,Peer_Port,Flags' ];
 		recs.forEach(function(r) {
 			var flags = [];
 			if (r.ech) flags.push('ECH');
@@ -178,18 +295,21 @@ return view.extend({
 			if (r.pq_2pkt) flags.push('PQ-2PKT');
 			if (r.hw_hash) flags.push('NPU-HASH');
 			var esc = function(s) {
-				var v = String(s == null ? '' : s).replace(/"/g, '""');
-				return '"' + v + '"';
+				var v = String(s == null ? '' : s);
+				if (/^[=+\-@]/.test(v))
+					v = '\'' + v;
+				return '"' + v.replace(/"/g, '""') + '"';
 			};
 			lines.push([
 				esc(fmtTime(r.ts)),
 				r.hits || 1,
 				esc(r.hostname || ''),
-				esc(r.mac || ''),
+				esc(r.mac && r.mac !== '-' ? r.mac : ''),
 				esc(r.lan_ip || ''),
 				r.lan_port || 0,
 				esc(r.proto || ''),
 				esc(r.action || ''),
+				esc(self.lookupAppBadge(r.app_id, r.cat_id)),
 				esc(r.host || ''),
 				esc(r.extra || ''),
 				esc(r.peer_ip || ''),
@@ -198,12 +318,14 @@ return view.extend({
 			].join(','));
 		});
 		var blob = new Blob([ '\ufeff' + lines.join('\r\n') ], { type: 'text/csv;charset=utf-8' });
+		var objUrl = URL.createObjectURL(blob);
 		var a = document.createElement('a');
-		a.href = URL.createObjectURL(blob);
+		a.href = objUrl;
 		a.download = 'zte-npu-audit-' + Math.floor(Date.now() / 1000) + '.csv';
 		document.body.appendChild(a);
 		a.click();
 		document.body.removeChild(a);
+		window.setTimeout(function() { URL.revokeObjectURL(objUrl); }, 1000);
 	},
 
 	renderStreamTab: function(data) {
@@ -214,7 +336,7 @@ return view.extend({
 		var macSelect = E('select', {
 			change: function(ev) {
 				self.filterMac = ev.target.value;
-				self.refreshView();
+				self.refreshView(true);
 			}
 		}, [ E('option', { value: '' }, '全部终端 (' + clients.length + ')') ].concat(
 			clients.map(function(c) {
@@ -229,7 +351,7 @@ return view.extend({
 		var protoSelect = E('select', {
 			change: function(ev) {
 				self.filterProto = ev.target.value;
-				self.refreshView();
+				self.refreshView(true);
 			}
 		}, [
 			[ '', '全部协议' ],
@@ -248,7 +370,7 @@ return view.extend({
 		var actSelect = E('select', {
 			change: function(ev) {
 				self.filterAction = ev.target.value;
-				self.refreshView();
+				self.refreshView(true);
 			}
 		}, [
 			[ '', '全部动作' ],
@@ -268,7 +390,7 @@ return view.extend({
 			keydown: function(ev) {
 				if (ev.key === 'Enter') {
 					self.filterQuery = ev.target.value.trim();
-					self.refreshView();
+					self.refreshView(true);
 				}
 			}
 		});
@@ -282,7 +404,7 @@ return view.extend({
 				'class': 'cbi-button cbi-button-action',
 				click: function() {
 					self.filterQuery = searchInput.value.trim();
-					self.refreshView();
+					self.refreshView(true);
 				}
 			}, '筛选'),
 			E('button', {
@@ -292,7 +414,7 @@ return view.extend({
 					self.filterProto = '';
 					self.filterAction = '';
 					self.filterQuery = '';
-					self.refreshView();
+					self.refreshView(true);
 				}
 			}, '重置'),
 			E('button', {
@@ -303,7 +425,7 @@ return view.extend({
 				'class': 'cbi-button cbi-button-remove',
 				click: function() {
 					L.resolveDefault(callAuditClear(), null).then(function() {
-						self.refreshView();
+						self.refreshView(true);
 					});
 				}
 			}, '清空记录')
@@ -311,8 +433,11 @@ return view.extend({
 
 		var rows = recs.length ? recs.map(function(r) {
 			var tags = [ E('span', { 'class': protoBadgeClass(r.proto) }, r.proto || r.l4) ];
+			var appBadge = self.lookupAppBadge(r.app_id, r.cat_id);
 			if (r.action === 'SQM_BLOCK')
 				tags.push(E('span', { 'class': 'zaudit-badge zaudit-b-blk' }, 'SQM 阻断'));
+			if (appBadge)
+				tags.push(E('span', { 'class': 'zaudit-badge zaudit-b-tag' }, appBadge));
 			if (r.ech)
 				tags.push(E('span', { 'class': 'zaudit-badge zaudit-b-tag' }, 'ECH'));
 			if (r.pq_2pkt)
@@ -332,7 +457,7 @@ return view.extend({
 						click: function() {
 							if (r.mac && r.mac !== '-') {
 								self.filterMac = r.mac;
-								self.refreshView();
+								self.refreshView(true);
 							}
 						}
 					}, clientLabel),
@@ -381,7 +506,7 @@ return view.extend({
 						click: function() {
 							self.filterMac = c.mac;
 							self.activeTab = 'stream';
-							self.refreshView();
+							self.refreshView(true);
 						}
 					}, c.hostname || c.last_ip),
 					E('div', { style: 'font-size:11px;opacity:0.68;' }, c.mac + ' · ' + c.last_ip)
@@ -429,7 +554,7 @@ return view.extend({
 						click: function() {
 							self.filterQuery = d.host;
 							self.activeTab = 'stream';
-							self.refreshView();
+							self.refreshView(true);
 						}
 					}, d.host)
 				]),
@@ -465,14 +590,16 @@ return view.extend({
 
 	renderSettingsTab: function() {
 		var self = this;
-		var en = uci.get('zte_audit', 'global', 'enabled') === '1';
-		var qdec = uci.get('zte_audit', 'global', 'quic_decrypt') !== '0';
-		var ldns = uci.get('zte_audit', 'global', 'log_dns') !== '0';
-		var ll4 = uci.get('zte_audit', 'global', 'log_l4') === '1';
-		var pers = uci.get('zte_audit', 'global', 'persist') === '1';
-		var qpps = uci.get('zte_audit', 'global', 'quic_budget_pps') || '2000';
-		var dedup = uci.get('zte_audit', 'global', 'dedup_window_sec') || '10';
-		var maxr = uci.get('zte_audit', 'global', 'max_records') || '2048';
+		var sid = resolveAuditSection(false);
+		var en = uci.get('zte_audit', sid, 'enabled') === '1';
+		var qdec = uci.get('zte_audit', sid, 'quic_decrypt') !== '0';
+		var ldns = uci.get('zte_audit', sid, 'log_dns') !== '0';
+		var ll4 = uci.get('zte_audit', sid, 'log_l4') === '1';
+		var pers = uci.get('zte_audit', sid, 'persist') === '1';
+		var qpps = uci.get('zte_audit', sid, 'quic_budget_pps') || '2000';
+		var dedupRaw = uci.get('zte_audit', sid, 'dedup_window_sec');
+		var dedup = (dedupRaw != null && dedupRaw !== '') ? dedupRaw : '10';
+		var maxr = uci.get('zte_audit', sid, 'max_records') || '2048';
 
 		var cbEn = E('input', { type: 'checkbox', checked: en ? 'checked' : null });
 		var cbQuic = E('input', { type: 'checkbox', checked: qdec ? 'checked' : null });
@@ -494,7 +621,7 @@ return view.extend({
 					cbQuic
 				]),
 				E('label', { 'class': 'zaudit-field' }, [
-					E('span', {}, '记录局域网与转发 DNS 域名查询'),
+					E('span', {}, '记录局域网、透明劫持与转发 DNS 域名查询'),
 					cbDns
 				]),
 				E('label', { 'class': 'zaudit-field' }, [
@@ -510,7 +637,7 @@ return view.extend({
 					inQpps
 				]),
 				E('div', { 'class': 'zaudit-field' }, [
-					E('span', {}, '并发连接聚合时间窗 (秒)'),
+					E('span', {}, '并发连接聚合时间窗 (秒, 0 为不合并)'),
 					inDedup
 				]),
 				E('div', { 'class': 'zaudit-field' }, [
@@ -528,9 +655,9 @@ return view.extend({
 							log_dns: cbDns.checked,
 							log_l4: cbL4.checked,
 							persist: cbPers.checked,
-							quic_budget_pps: Number(inQpps.value || 2000),
-							dedup_window_sec: Number(inDedup.value || 10),
-							max_records: Number(inMaxr.value || 2048)
+							quic_budget_pps: clampInt(inQpps.value, 100, 20000, 2000),
+							dedup_window_sec: clampInt(inDedup.value, 0, 120, 10),
+							max_records: clampInt(inMaxr.value, 128, 4096, 2048)
 						});
 					}
 				}, '保存并应用')
@@ -543,7 +670,9 @@ return view.extend({
 		this.lastData = data;
 		var st = data.status || {};
 		var running = !!st.running && !!st.enabled;
-		var uciEnabled = uci.get('zte_audit', 'global', 'enabled') === '1';
+		var sid = resolveAuditSection(false);
+		var uciEnabled = uci.get('zte_audit', sid, 'enabled') === '1';
+		var dedupRaw = uci.get('zte_audit', sid, 'dedup_window_sec');
 
 		var banner = E('div', { 'class': 'zaudit-banner' + (running ? '' : ' is-off') }, [
 			E('div', {}, [
@@ -555,7 +684,7 @@ return view.extend({
 				]),
 				E('div', { 'class': 'zaudit-sub' }, running
 					? ('NPU 硬卸载流表: ZCAM ' + fmtNum(st.hw_zcam_flows) + ' 条 / SE-DDR ' + fmtNum(st.hw_ddr_flows) +
-					   ' 条 · RFC 9001 ARMv8-CE 自检: ' + (st.selftest_ok ? '通过' : '未就绪') +
+					   ' 条 · RFC 9001/9369 ARMv8-CE 双自检: ' + (st.selftest_ok ? '通过' : '未就绪') +
 					   ' · 会话聚合合并: ' + fmtNum(st.dedup_merged) + ' 次')
 					: '默认不注册任何 Netfilter 钩子，对吞吐量与现有功能零开销零干扰；点击右侧按钮可一键启用。')
 			]),
@@ -574,13 +703,13 @@ return view.extend({
 						var nextEn = !(running || uciEnabled);
 						self.saveSettings({
 							enabled: nextEn,
-							quic_decrypt: uci.get('zte_audit', 'global', 'quic_decrypt') !== '0',
-							log_dns: uci.get('zte_audit', 'global', 'log_dns') !== '0',
-							log_l4: uci.get('zte_audit', 'global', 'log_l4') === '1',
-							persist: uci.get('zte_audit', 'global', 'persist') === '1',
-							quic_budget_pps: uci.get('zte_audit', 'global', 'quic_budget_pps') || 2000,
-							dedup_window_sec: uci.get('zte_audit', 'global', 'dedup_window_sec') || 10,
-							max_records: uci.get('zte_audit', 'global', 'max_records') || 2048
+							quic_decrypt: uci.get('zte_audit', sid, 'quic_decrypt') !== '0',
+							log_dns: uci.get('zte_audit', sid, 'log_dns') !== '0',
+							log_l4: uci.get('zte_audit', sid, 'log_l4') === '1',
+							persist: uci.get('zte_audit', sid, 'persist') === '1',
+							quic_budget_pps: clampInt(uci.get('zte_audit', sid, 'quic_budget_pps'), 100, 20000, 2000),
+							dedup_window_sec: clampInt((dedupRaw != null && dedupRaw !== '') ? dedupRaw : 10, 0, 120, 10),
+							max_records: clampInt(uci.get('zte_audit', sid, 'max_records'), 128, 4096, 2048)
 						});
 					}
 				}, running ? '停用审计 (释放内存)' : '一键启用 NPU 审计')
@@ -649,12 +778,22 @@ return view.extend({
 		dom.content(this.rootEl, this.buildDom(this.lastData).childNodes);
 	},
 
-	refreshView: function() {
-		return this.fetchLive().then(L.bind(function(data) {
-			this.lastData = data;
-			if (this.rootEl)
-				dom.content(this.rootEl, this.buildDom(data).childNodes);
-		}, this));
+	refreshView: function(force) {
+		var self = this;
+		if (this._inFlight && !force)
+			return Promise.resolve();
+		var gen = ++this._reqGen;
+		this._inFlight = true;
+		return this.fetchLive().then(function(data) {
+			self._inFlight = false;
+			if (gen !== self._reqGen)
+				return;
+			self.lastData = data;
+			if (self.rootEl)
+				dom.content(self.rootEl, self.buildDom(data).childNodes);
+		}).catch(function() {
+			self._inFlight = false;
+		});
 	},
 
 	render: function(data) {
@@ -662,12 +801,12 @@ return view.extend({
 		this.rootEl = this.buildDom(data);
 
 		poll.add(function() {
-			if (!self.autoRefresh || self.activeTab === 'settings')
+			if (!self.autoRefresh || self._saving || self.activeTab === 'settings')
 				return Promise.resolve();
 			var ae = document.activeElement;
 			if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT'))
 				return Promise.resolve();
-			return self.refreshView();
+			return self.refreshView(false);
 		}, 5);
 
 		return this.rootEl;

@@ -4,6 +4,7 @@
  *
  * Wakes strictly via poll(EPOLLIN) on /dev/zx279133-ctl (0% idle CPU),
  * aggregates 160-byte kernel L7 behavior records in bounded static memory,
+ * streams <=96 KiB UBIFS power-cut-safe snapshots in <3 KiB stack chunks,
  * and serves ubus RPCs ("zte.audit") to LuCI without fork/openssl/sqlite/libm.
  */
 
@@ -51,6 +52,7 @@ static_assert(sizeof(struct zte_npu_audit_op_req) == 128,
 #define ZAUDIT_MAX_DOMAINS	512U
 #define ZAUDIT_MAX_LEASES	256U
 #define ZAUDIT_PERSIST_MAX_RECS	512U
+#define ZAUDIT_PERSIST_CHUNK	16U     /* 16 * 168 B = 2.6 KiB micro-stack */
 #define ZAUDIT_PERSIST_MAX_BYTES 98304U /* Hard <= 96 KiB cap (Issue #50) */
 #define ZAUDIT_MAGIC		0x3141425aU /* "ZBA1" */
 #define ZAUDIT_FMT_VERSION	1U
@@ -135,6 +137,7 @@ static struct zaudit_entry g_hist[ZAUDIT_MAX_HIST_CAP];
 static uint32_t g_hist_head;
 static uint32_t g_hist_count;
 static uint64_t g_dedup_merged;
+static uint64_t g_persisted_events;
 static uint64_t g_ech_hits;
 static uint64_t g_pq_2pkt_hits;
 static uint64_t g_cursor_seq;
@@ -145,23 +148,67 @@ static struct zaudit_domain g_domains[ZAUDIT_MAX_DOMAINS];
 static struct zaudit_lease g_leases[ZAUDIT_MAX_LEASES];
 static uint32_t g_lease_count;
 static time_t g_lease_mtime;
+static off_t g_lease_size;
+static bool g_lease_loaded;
 
 static struct uloop_fd g_ctl_ufd;
 static struct uloop_timeout g_persist_timer;
 static struct ubus_auto_conn g_ubus_conn;
 static struct blob_buf g_bb;
 
-static uint32_t zaudit_crc32(const void *data, size_t len)
+static uint32_t zaudit_crc32_update(uint32_t state, const void *data, size_t len)
 {
 	const uint8_t *p = (const uint8_t *)data;
-	uint32_t crc = 0xffffffffU;
+	uint32_t crc = state;
 
 	for (size_t i = 0; i < len; i++) {
 		crc ^= p[i];
 		for (int b = 0; b < 8; b++)
 			crc = (crc >> 1) ^ (0xedb88320U & (-(crc & 1U)));
 	}
-	return ~crc;
+	return crc;
+}
+
+static bool zaudit_write_full(int fd, const void *buf, size_t len)
+{
+	const uint8_t *p = (const uint8_t *)buf;
+	size_t left = len;
+
+	while (left > 0) {
+		ssize_t n = write(fd, p, left);
+
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			return false;
+		}
+		if (n == 0)
+			return false;
+		p += (size_t)n;
+		left -= (size_t)n;
+	}
+	return true;
+}
+
+static bool zaudit_read_full(int fd, void *buf, size_t len)
+{
+	uint8_t *p = (uint8_t *)buf;
+	size_t left = len;
+
+	while (left > 0) {
+		ssize_t n = read(fd, p, left);
+
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			return false;
+		}
+		if (n == 0)
+			return false;
+		p += (size_t)n;
+		left -= (size_t)n;
+	}
+	return true;
 }
 
 static bool zaudit_mac_is_zero(const uint8_t mac[6])
@@ -217,16 +264,21 @@ static const char *zaudit_action_name(uint8_t act)
 	return (act == ZTE_NPU_AUDIT_ACT_SQM_BLOCK) ? "SQM_BLOCK" : "ALLOW";
 }
 
-/* Incremental /tmp/dhcp.leases mtime cache (zero fork) */
+/* Incremental /tmp/dhcp.leases (loaded, mtime, size) cache (zero fork) */
 static void zaudit_refresh_leases(void)
 {
 	struct stat st;
 	FILE *fp;
 	char line[256];
 
-	if (stat(ZAUDIT_DHCP_LEASES, &st) != 0)
+	if (stat(ZAUDIT_DHCP_LEASES, &st) != 0) {
+		g_lease_count = 0;
+		g_lease_loaded = false;
 		return;
-	if (st.st_mtime == g_lease_mtime && g_lease_count > 0)
+	}
+	if (g_lease_loaded &&
+	    st.st_mtime == g_lease_mtime &&
+	    st.st_size == g_lease_size)
 		return;
 
 	fp = fopen(ZAUDIT_DHCP_LEASES, "r");
@@ -261,6 +313,8 @@ static void zaudit_refresh_leases(void)
 	}
 	fclose(fp);
 	g_lease_mtime = st.st_mtime;
+	g_lease_size = st.st_size;
+	g_lease_loaded = true;
 }
 
 static const char *zaudit_lookup_hostname(const uint8_t mac[6],
@@ -308,6 +362,14 @@ static void zaudit_load_uci(void)
 
 	if (zc_uci_load(ZAUDIT_UCI_PATH, &doc) == 0) {
 		sec = zc_uci_find_named(&doc, "audit", "global");
+		if (!sec) {
+			for (const struct zc_uci_sec *s = doc.secs; s; s = s->next) {
+				if (s->type && !strcmp(s->type, "audit")) {
+					sec = s;
+					break;
+				}
+			}
+		}
 		if (sec) {
 			g_cfg.enabled = zc_uci_get_bool(sec, "enabled", false);
 			g_cfg.log_dns = zc_uci_get_bool(sec, "log_dns", true);
@@ -331,6 +393,8 @@ static void zaudit_load_uci(void)
 		g_cfg.dedup_window_sec = 120U;
 	if (g_cfg.persist_interval_sec < 60U)
 		g_cfg.persist_interval_sec = 60U;
+	if (g_hist_count > g_cfg.max_records)
+		g_hist_count = g_cfg.max_records;
 }
 
 static uint32_t zaudit_build_kflags(const struct zaudit_cfg *cfg)
@@ -417,7 +481,7 @@ static void zaudit_update_client(const struct zaudit_entry *e, uint32_t add_hits
 static void zaudit_update_domain(const struct zaudit_entry *e, uint32_t add_hits)
 {
 	uint32_t empty_idx = ZAUDIT_MAX_DOMAINS, lowest_idx = 0;
-	uint64_t lowest_score = UINT64_MAX;
+	uint64_t lowest_score = UINT64_MAX, lowest_ts = UINT64_MAX;
 	struct zaudit_domain *d = NULL;
 
 	if (!e->host[0])
@@ -430,8 +494,12 @@ static void zaudit_update_domain(const struct zaudit_entry *e, uint32_t add_hits
 		}
 		if (!g_domains[i].used && empty_idx == ZAUDIT_MAX_DOMAINS)
 			empty_idx = i;
-		if (g_domains[i].used && g_domains[i].hits < lowest_score) {
+		if (g_domains[i].used &&
+		    (g_domains[i].hits < lowest_score ||
+		     (g_domains[i].hits == lowest_score &&
+		      g_domains[i].last_ts < lowest_ts))) {
 			lowest_score = g_domains[i].hits;
+			lowest_ts = g_domains[i].last_ts;
 			lowest_idx = i;
 		}
 	}
@@ -474,15 +542,17 @@ static void zaudit_ingest_entry(const struct zaudit_entry *in)
 	zaudit_update_domain(in, in->hits);
 	g_dirty = true;
 
-	/* Sliding-window session deduplication (recent 48 records) */
+	/* Sliding-window session deduplication (recent 48 records, NTP-jump safe) */
 	if (g_cfg.dedup_window_sec > 0U) {
 		for (uint32_t s = 0; s < scan_lim; s++) {
 			uint32_t idx = (g_hist_head + ZAUDIT_MAX_HIST_CAP - 1U - s) %
 				       ZAUDIT_MAX_HIST_CAP;
 			struct zaudit_entry *cur = &g_hist[idx];
+			uint64_t dt = (in->last_ts >= cur->last_ts) ?
+				      (in->last_ts - cur->last_ts) :
+				      (cur->last_ts - in->last_ts);
 
-			if (in->last_ts > cur->last_ts &&
-			    (in->last_ts - cur->last_ts) > g_cfg.dedup_window_sec)
+			if (dt > g_cfg.dedup_window_sec)
 				break;
 			if (cur->l7proto == in->l7proto &&
 			    cur->action == in->action &&
@@ -492,7 +562,8 @@ static void zaudit_ingest_entry(const struct zaudit_entry *in)
 			     (!in->host[0] && !cur->host[0] &&
 			      cur->family == in->family &&
 			      !memcmp(cur->peer_addr, in->peer_addr, 16)))) {
-				cur->hits += in->hits;
+				cur->hits = (UINT32_MAX - cur->hits < in->hits) ?
+					    UINT32_MAX : (cur->hits + in->hits);
 				if (in->last_ts > cur->last_ts)
 					cur->last_ts = in->last_ts;
 				cur->flags |= in->flags;
@@ -573,13 +644,15 @@ static void zaudit_drain_kernel(int fd)
 	}
 }
 
-/* UBIFS power-cut-safe atomic snapshot (Issue #199 + Issue #50 <=96KiB cap) */
+/*
+ * UBIFS power-cut-safe atomic snapshot (Issue #199 + Issue #50 <=96 KiB cap),
+ * streamed in 2.6 KiB micro-stack chunks (0 heap allocation, <3 KiB stack).
+ */
 static void zaudit_persist_save(void)
 {
-	struct zaudit_entry snap[ZAUDIT_PERSIST_MAX_RECS];
+	struct zaudit_entry chunk[ZAUDIT_PERSIST_CHUNK];
 	struct zaudit_zba_hdr hdr;
-	uint32_t to_save, start_off;
-	size_t body_bytes;
+	uint32_t to_save, start_off, crc_state = 0xffffffffU;
 	int fd, dir_fd;
 
 	if (!g_cfg.persist || !g_dirty)
@@ -591,24 +664,25 @@ static void zaudit_persist_save(void)
 	to_save = g_hist_count;
 	if (to_save > ZAUDIT_PERSIST_MAX_RECS)
 		to_save = ZAUDIT_PERSIST_MAX_RECS;
-	if (sizeof(hdr) + (size_t)to_save * sizeof(snap[0]) >
+	if (sizeof(hdr) + (size_t)to_save * sizeof(chunk[0]) >
 	    ZAUDIT_PERSIST_MAX_BYTES)
-		to_save = (ZAUDIT_PERSIST_MAX_BYTES - sizeof(hdr)) /
-			  sizeof(snap[0]);
+		to_save = (uint32_t)((ZAUDIT_PERSIST_MAX_BYTES - sizeof(hdr)) /
+				     sizeof(chunk[0]));
 
 	start_off = to_save;
 	for (uint32_t i = 0; i < to_save; i++) {
 		uint32_t idx = (g_hist_head + ZAUDIT_MAX_HIST_CAP - start_off + i) %
 			       ZAUDIT_MAX_HIST_CAP;
-		snap[i] = g_hist[idx];
+
+		crc_state = zaudit_crc32_update(crc_state, &g_hist[idx],
+						sizeof(g_hist[idx]));
 	}
 
-	body_bytes = (size_t)to_save * sizeof(snap[0]);
 	memset(&hdr, 0, sizeof(hdr));
 	hdr.magic = ZAUDIT_MAGIC;
 	hdr.version = ZAUDIT_FMT_VERSION;
 	hdr.count = to_save;
-	hdr.crc32 = body_bytes ? zaudit_crc32(snap, body_bytes) : 0U;
+	hdr.crc32 = to_save ? ~crc_state : 0U;
 	hdr.saved_ts = (uint64_t)time(NULL);
 	hdr.dedup_merged = g_dedup_merged;
 
@@ -616,10 +690,32 @@ static void zaudit_persist_save(void)
 	if (fd < 0)
 		return;
 
-	if (write(fd, &hdr, sizeof(hdr)) != (ssize_t)sizeof(hdr) ||
-	    (body_bytes > 0 &&
-	     write(fd, snap, body_bytes) != (ssize_t)body_bytes) ||
-	    fsync(fd) != 0) {
+	if (!zaudit_write_full(fd, &hdr, sizeof(hdr))) {
+		close(fd);
+		unlink(ZAUDIT_PERSIST_TMP);
+		return;
+	}
+
+	for (uint32_t base = 0; base < to_save; base += ZAUDIT_PERSIST_CHUNK) {
+		uint32_t n = to_save - base;
+
+		if (n > ZAUDIT_PERSIST_CHUNK)
+			n = ZAUDIT_PERSIST_CHUNK;
+		for (uint32_t k = 0; k < n; k++) {
+			uint32_t idx = (g_hist_head + ZAUDIT_MAX_HIST_CAP -
+					start_off + base + k) %
+				       ZAUDIT_MAX_HIST_CAP;
+
+			chunk[k] = g_hist[idx];
+		}
+		if (!zaudit_write_full(fd, chunk, (size_t)n * sizeof(chunk[0]))) {
+			close(fd);
+			unlink(ZAUDIT_PERSIST_TMP);
+			return;
+		}
+	}
+
+	if (fsync(fd) != 0) {
 		close(fd);
 		unlink(ZAUDIT_PERSIST_TMP);
 		return;
@@ -641,9 +737,9 @@ static void zaudit_persist_save(void)
 
 static void zaudit_persist_load(void)
 {
+	struct zaudit_entry chunk[ZAUDIT_PERSIST_CHUNK];
 	struct stat st;
 	struct zaudit_zba_hdr hdr;
-	struct zaudit_entry *snap = NULL;
 	size_t body_bytes;
 	int fd;
 
@@ -657,7 +753,7 @@ static void zaudit_persist_load(void)
 	fd = open(ZAUDIT_PERSIST_FILE, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		return;
-	if (read(fd, &hdr, sizeof(hdr)) != (ssize_t)sizeof(hdr) ||
+	if (!zaudit_read_full(fd, &hdr, sizeof(hdr)) ||
 	    hdr.magic != ZAUDIT_MAGIC ||
 	    hdr.version != ZAUDIT_FMT_VERSION ||
 	    hdr.count > ZAUDIT_PERSIST_MAX_RECS) {
@@ -665,30 +761,56 @@ static void zaudit_persist_load(void)
 		return;
 	}
 
-	body_bytes = (size_t)hdr.count * sizeof(*snap);
+	body_bytes = (size_t)hdr.count * sizeof(chunk[0]);
 	if ((off_t)(sizeof(hdr) + body_bytes) != st.st_size) {
 		close(fd);
 		return;
 	}
-	if (body_bytes > 0) {
-		uint32_t saved_dedup = g_cfg.dedup_window_sec;
 
-		snap = calloc(hdr.count, sizeof(*snap));
-		if (!snap) {
+	if (hdr.count > 0U) {
+		uint32_t crc_state = 0xffffffffU;
+		uint32_t saved_dedup = g_cfg.dedup_window_sec;
+		uint64_t loaded_events = 0;
+
+		/* Pass 1: verify full IEEE CRC32 before mutating in-memory tables */
+		for (uint32_t base = 0; base < hdr.count; base += ZAUDIT_PERSIST_CHUNK) {
+			uint32_t n = hdr.count - base;
+
+			if (n > ZAUDIT_PERSIST_CHUNK)
+				n = ZAUDIT_PERSIST_CHUNK;
+			if (!zaudit_read_full(fd, chunk, (size_t)n * sizeof(chunk[0]))) {
+				close(fd);
+				return;
+			}
+			crc_state = zaudit_crc32_update(crc_state, chunk,
+							(size_t)n * sizeof(chunk[0]));
+		}
+		if (~crc_state != hdr.crc32 ||
+		    lseek(fd, (off_t)sizeof(hdr), SEEK_SET) != (off_t)sizeof(hdr)) {
 			close(fd);
 			return;
 		}
-		if (read(fd, snap, body_bytes) != (ssize_t)body_bytes ||
-		    zaudit_crc32(snap, body_bytes) != hdr.crc32) {
-			free(snap);
-			close(fd);
-			return;
-		}
+
+		/* Pass 2: stream validated entries into bounded static ring */
 		g_cfg.dedup_window_sec = 0U;
-		for (uint32_t i = 0; i < hdr.count; i++)
-			zaudit_ingest_entry(&snap[i]);
+		for (uint32_t base = 0; base < hdr.count; base += ZAUDIT_PERSIST_CHUNK) {
+			uint32_t n = hdr.count - base;
+
+			if (n > ZAUDIT_PERSIST_CHUNK)
+				n = ZAUDIT_PERSIST_CHUNK;
+			if (!zaudit_read_full(fd, chunk, (size_t)n * sizeof(chunk[0])))
+				break;
+			for (uint32_t k = 0; k < n; k++) {
+				chunk[k].host[sizeof(chunk[k].host) - 1] = '\0';
+				chunk[k].extra[sizeof(chunk[k].extra) - 1] = '\0';
+				if (!chunk[k].hits)
+					chunk[k].hits = 1U;
+				loaded_events += chunk[k].hits;
+				zaudit_ingest_entry(&chunk[k]);
+			}
+		}
 		g_cfg.dedup_window_sec = saved_dedup;
-		free(snap);
+		g_persisted_events = loaded_events;
 	}
 	close(fd);
 	g_dedup_merged = hdr.dedup_merged;
@@ -698,7 +820,7 @@ static void zaudit_persist_load(void)
 static void zaudit_persist_timer_cb(struct uloop_timeout *t)
 {
 	zaudit_persist_save();
-	if (g_cfg.persist)
+	if (g_cfg.enabled && g_cfg.persist)
 		uloop_timeout_set(t, (int)(g_cfg.persist_interval_sec * 1000U));
 }
 
@@ -759,7 +881,8 @@ static int zaudit_ubus_status(struct ubus_context *ctx,
 	(void)method;
 	(void)msg;
 
-	zaudit_drain_kernel(g_ctl_ufd.fd);
+	if (g_cfg.enabled)
+		zaudit_drain_kernel(g_ctl_ufd.fd);
 
 	memset(&kst, 0, sizeof(kst));
 	kst.version = ZTE_NPU_AUDIT_VERSION;
@@ -775,7 +898,7 @@ static int zaudit_ubus_status(struct ubus_context *ctx,
 			unique_domains++;
 
 	blob_buf_init(&g_bb, 0);
-	blobmsg_add_u8(&g_bb, "running", 1);
+	blobmsg_add_u8(&g_bb, "running", g_cfg.enabled ? 1 : 0);
 	blobmsg_add_u8(&g_bb, "enabled", g_cfg.enabled ? 1 : 0);
 	blobmsg_add_u8(&g_bb, "log_dns", g_cfg.log_dns ? 1 : 0);
 	blobmsg_add_u8(&g_bb, "log_l4", g_cfg.log_l4 ? 1 : 0);
@@ -791,7 +914,8 @@ static int zaudit_ubus_status(struct ubus_context *ctx,
 	blobmsg_add_u32(&g_bb, "hw_zcam_flows", kst.hw_zcam_flows);
 	blobmsg_add_u32(&g_bb, "hw_ddr_flows", kst.hw_ddr_flows);
 	blobmsg_add_u32(&g_bb, "ring_capacity", kst.ring_capacity);
-	blobmsg_add_u64(&g_bb, "total_events", kst.total_events);
+	blobmsg_add_u64(&g_bb, "total_events",
+			g_persisted_events + (uint64_t)kst.total_events);
 	blobmsg_add_u64(&g_bb, "dedup_merged", g_dedup_merged);
 	blobmsg_add_u64(&g_bb, "dns_hits", kst.dns_hits);
 	blobmsg_add_u64(&g_bb, "http_hits", kst.http_hits);
@@ -820,18 +944,19 @@ static int zaudit_ubus_list(struct ubus_context *ctx,
 	(void)obj;
 	(void)method;
 
-	zaudit_drain_kernel(g_ctl_ufd.fd);
+	if (g_cfg.enabled)
+		zaudit_drain_kernel(g_ctl_ufd.fd);
 	zaudit_refresh_leases();
 
 	blobmsg_parse(g_list_policy, __LIST_MAX, tb,
 		      blob_data(msg), blob_len(msg));
 	if (tb[LIST_LIMIT]) {
-		int32_t v = blobmsg_get_u32(tb[LIST_LIMIT]);
+		int32_t v = (int32_t)blobmsg_get_u32(tb[LIST_LIMIT]);
 
 		limit = (v < 1) ? 1U : ((v > 200) ? 200U : (uint32_t)v);
 	}
 	if (tb[LIST_OFFSET]) {
-		int32_t v = blobmsg_get_u32(tb[LIST_OFFSET]);
+		int32_t v = (int32_t)blobmsg_get_u32(tb[LIST_OFFSET]);
 
 		offset = (v < 0) ? 0U : (uint32_t)v;
 	}
@@ -890,7 +1015,7 @@ static int zaudit_ubus_list(struct ubus_context *ctx,
 		if (emitted >= limit)
 			continue;
 
-		void * item = blobmsg_open_table(&g_bb, NULL);
+		void *item = blobmsg_open_table(&g_bb, NULL);
 
 		blobmsg_add_u64(&g_bb, "ts", e->last_ts);
 		blobmsg_add_u64(&g_bb, "first_ts", e->first_ts);
@@ -936,7 +1061,9 @@ static int zaudit_cmp_client_desc(const void *a, const void *b)
 
 	if ((*pb)->total_hits != (*pa)->total_hits)
 		return ((*pb)->total_hits > (*pa)->total_hits) ? 1 : -1;
-	return ((*pb)->last_ts > (*pa)->last_ts) ? 1 : -1;
+	if ((*pb)->last_ts != (*pa)->last_ts)
+		return ((*pb)->last_ts > (*pa)->last_ts) ? 1 : -1;
+	return 0;
 }
 
 static int zaudit_ubus_clients(struct ubus_context *ctx,
@@ -953,7 +1080,8 @@ static int zaudit_ubus_clients(struct ubus_context *ctx,
 	(void)method;
 	(void)msg;
 
-	zaudit_drain_kernel(g_ctl_ufd.fd);
+	if (g_cfg.enabled)
+		zaudit_drain_kernel(g_ctl_ufd.fd);
 	zaudit_refresh_leases();
 
 	for (uint32_t i = 0; i < ZAUDIT_MAX_CLIENTS; i++)
@@ -998,7 +1126,9 @@ static int zaudit_cmp_domain_desc(const void *a, const void *b)
 
 	if ((*pb)->hits != (*pa)->hits)
 		return ((*pb)->hits > (*pa)->hits) ? 1 : -1;
-	return ((*pb)->last_ts > (*pa)->last_ts) ? 1 : -1;
+	if ((*pb)->last_ts != (*pa)->last_ts)
+		return ((*pb)->last_ts > (*pa)->last_ts) ? 1 : -1;
+	return 0;
 }
 
 static int zaudit_ubus_domains(struct ubus_context *ctx,
@@ -1015,7 +1145,8 @@ static int zaudit_ubus_domains(struct ubus_context *ctx,
 	(void)method;
 	(void)msg;
 
-	zaudit_drain_kernel(g_ctl_ufd.fd);
+	if (g_cfg.enabled)
+		zaudit_drain_kernel(g_ctl_ufd.fd);
 
 	for (uint32_t i = 0; i < ZAUDIT_MAX_DOMAINS; i++)
 		if (g_domains[i].used)
@@ -1072,10 +1203,12 @@ static int zaudit_ubus_clear(struct ubus_context *ctx,
 	g_hist_head = 0;
 	g_hist_count = 0;
 	g_dedup_merged = 0;
+	g_persisted_events = 0;
 	g_ech_hits = 0;
 	g_pq_2pkt_hits = 0;
 	g_cursor_seq = 0;
 	g_dirty = false;
+	unlink(ZAUDIT_PERSIST_TMP);
 	unlink(ZAUDIT_PERSIST_FILE);
 
 	blob_buf_init(&g_bb, 0);
@@ -1089,16 +1222,32 @@ static int zaudit_ubus_reload(struct ubus_context *ctx,
 			      const char *method,
 			      struct blob_attr *msg)
 {
+	bool was_enabled = g_cfg.enabled;
+
 	(void)obj;
 	(void)method;
 	(void)msg;
 
+	/* Drain pending records BEFORE SET_CFG advances priv->audit_seen_seq (D19) */
+	if (was_enabled && g_ctl_ufd.fd >= 0)
+		zaudit_drain_kernel(g_ctl_ufd.fd);
+
 	zaudit_load_uci();
 	if (!g_cfg.enabled) {
-		uloop_end();
-	} else {
+		/*
+		 * Quiesce kernel hooks & dynamic RAM without uloop_end() so direct
+		 * `ubus call zte.audit reload` never triggers a procd respawn loop (D13).
+		 */
+		zaudit_persist_save();
 		if (g_ctl_ufd.fd >= 0)
+			(void)zaudit_apply_kernel_cfg(g_ctl_ufd.fd, true);
+		g_cursor_seq = 0;
+		uloop_timeout_cancel(&g_persist_timer);
+	} else {
+		if (g_ctl_ufd.fd >= 0) {
 			(void)zaudit_apply_kernel_cfg(g_ctl_ufd.fd, false);
+			zaudit_drain_kernel(g_ctl_ufd.fd);
+		}
 		if (g_cfg.persist)
 			uloop_timeout_set(&g_persist_timer,
 					  (int)(g_cfg.persist_interval_sec * 1000U));
