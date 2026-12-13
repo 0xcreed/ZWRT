@@ -118,7 +118,14 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  static inline void
 --- a/drivers/mfd/zx279201.c
 +++ b/drivers/mfd/zx279201.c
-@@ -10,12 +10,16 @@
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /* Copyright (C) 2026 Enceka <enceka@yeah.net> */
++#include <linux/atomic.h>
+ #include <linux/bitfield.h>
+ #include <linux/capability.h>
+ #include <linux/compat.h>
+@@ -10,12 +11,16 @@
  #include <linux/miscdevice.h>
  #include <linux/module.h>
  #include <linux/mutex.h>
@@ -135,7 +142,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  
  #define ZX201_ID_REG 0x4c
  #define ZX201_ID 0x201d
-@@ -28,9 +32,21 @@
+@@ -28,9 +33,26 @@
  #define ZX201_RJ45_MII_CTRL	0x1fc0000
  #define ZX201_RJ45_PMA_CTRL	0x1840000
  #define ZX201_PCS_CTRL2		0x1c
@@ -146,18 +153,23 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +#define ZX201_PCS_VR_DIG_STS	0x20040
 +#define ZX201_PCS_PSEQ_MASK	GENMASK(4, 2)
 +#define ZX201_PCS_PSEQ_GOOD	4
++#define ZX201_MII_STS		0x0004
 +#define ZX201_MII_DIG_CTRL1	0x20000
  #define ZX201_MII_AN_CTRL	0x20004
++#define ZX201_MII_AN_INTR_STS	0x20008
  #define ZX201_MII_AN_INIT_MASK	(BIT(8) | BIT(3))
 +#define ZX201_MII_MAC_AUTO_SW	BIT(9)
 +#define ZX201_MII_2G5_EN	BIT(2)
 +#define ZX201_MII_AN_INTR_EN	BIT(0)
 +#define ZX201_MII_SGMII_LINK_STS BIT(4)
 +#define ZX201_MII_PCS_MODE_MASK	GENMASK(2, 1)
++#define ZX201_INNERPORT_STATUS	0x0b0021
++#define ZX201_INNERPORT_XMAC0_LINK BIT(0)
++#define ZX201_INNERPORT_XMAC3_LINK BIT(1)
  
  #define ZX201_MAC_TX_CTRL	0x000
  #define ZX201_MAC_RX_CTRL	0x004
-@@ -70,6 +86,7 @@
+@@ -70,12 +92,19 @@
  #define ZX201_RJ45_UNI_CTRL	0x080054
  #define ZX201_RJ45_PLL_STATUS	0x0800cc
  #define ZX201_RJ45_PLL_LOCK	GENMASK(2, 0)
@@ -165,7 +177,19 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  
  #define RTL8221B_LINK_STATUS	0xa402
  #define RTL8221B_LINK_UP		BIT(2)
-@@ -309,6 +326,30 @@
+ #define RTL8221B_PHY_STATUS	0xa434
+ #define RTL8221B_FULL_DUPLEX	BIT(3)
+ #define RTL8221B_SPEED_MASK	(GENMASK(10, 9) | GENMASK(5, 4))
++#define ZX201_PHY_ID_ZX279051	0x000084b9U
++#define ZX201_PHY_ID_YT8821_MASK 0xfffffff0U
++#define ZX201_PHY_ID_YT8821	0x4f51ea10U
++#define ZX201_ZX279051_GE_STATUS 26
++#define ZX201_ZX279051_GE_LINK	BIT(6)
++#define ZX201_ZX279051_GE_SPEED	GENMASK(9, 7)
+ 
+ static int miniolt_serdes = -1;
+ module_param(miniolt_serdes, int, 0444);
+@@ -309,6 +338,30 @@
  	0x00000000,
  };
  
@@ -196,7 +220,117 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  static int zx201_prepare_pcs(struct regmap *map, unsigned int pcs_ctrl,
  			     unsigned int mii_ctrl)
  {
-@@ -418,13 +459,76 @@
+@@ -340,6 +393,109 @@
+ 		return ret;
+ 	usleep_range(1000, 1200);
+ 	return regmap_write(map, ctrl, control & ~MDIO_CTRL1_LPOWER);
++}
++
++static int zx201_pcs_restart_pseq(struct regmap *map, unsigned int pcs_ctrl)
++{
++	unsigned int val;
++	int ret;
++
++	regmap_read_poll_timeout(map, pcs_ctrl + ZX201_PCS_VR_DIG_STS, val,
++				 FIELD_GET(ZX201_PCS_PSEQ_MASK, val) ==
++				 ZX201_PCS_PSEQ_GOOD,
++				 500, 20000);
++	ret = regmap_set_bits(map, pcs_ctrl, MDIO_CTRL1_LPOWER);
++	if (ret)
++		return ret;
++	usleep_range(850, 1000);
++	regmap_read_poll_timeout(map, pcs_ctrl + ZX201_PCS_VR_DIG_STS, val,
++				 FIELD_GET(ZX201_PCS_PSEQ_MASK, val) !=
++				 ZX201_PCS_PSEQ_GOOD,
++				 500, 20000);
++	ret = regmap_clear_bits(map, pcs_ctrl, MDIO_CTRL1_LPOWER);
++	if (ret)
++		return ret;
++	regmap_read_poll_timeout(map, pcs_ctrl + ZX201_PCS_VR_DIG_STS, val,
++				 FIELD_GET(ZX201_PCS_PSEQ_MASK, val) ==
++				 ZX201_PCS_PSEQ_GOOD,
++				 500, 50000);
++	return 0;
++}
++
++static void zx201_sgmii_vend2_values(int speed, int duplex, bool sgmii_an,
++				     u32 *an_ctrl, u32 *dig_ctrl1, u32 *bmcr)
++{
++	u32 ctrl = (duplex == DUPLEX_HALF) ? 0U : BMCR_FULLDPLX;
++
++	if (speed == SPEED_100)
++		ctrl |= BMCR_SPEED100;
++	else if (speed != SPEED_10)
++		ctrl |= BMCR_SPEED1000;
++
++	if (sgmii_an) {
++		/*
++		 * Match OEM plat_132.ko:xpcs_auto_negotiation_conf_in_sgmii_mode(3, 1)
++		 * for SGMII CL37 in-band AN PHYs (such as ZTE ZX279051, whose
++		 * internal XPCS requires BMSR_ANEGCOMPLETE | BMSR_LSTATUS).
++		 */
++		*an_ctrl = FIELD_PREP(ZX201_MII_PCS_MODE_MASK, 2) |
++			   ZX201_MII_AN_INTR_EN;
++		*dig_ctrl1 = 0x2000U | ZX201_MII_MAC_AUTO_SW;
++		ctrl |= BMCR_ANENABLE;
++	} else {
++		*an_ctrl = ZX201_MII_SGMII_LINK_STS |
++			   FIELD_PREP(ZX201_MII_PCS_MODE_MASK, 2);
++		*dig_ctrl1 = 0x2000U;
++	}
++	*bmcr = ctrl;
++}
++
++static int zx201_apply_rj45_sgmii_vend2(struct regmap *map, int speed,
++					int duplex, bool sgmii_an)
++{
++	u32 an_ctrl, dig_ctrl1, bmcr;
++	int ret;
++
++	zx201_sgmii_vend2_values(speed, duplex, sgmii_an,
++				 &an_ctrl, &dig_ctrl1, &bmcr);
++	ret = regmap_write(map, ZX201_RJ45_MII_CTRL + ZX201_MII_AN_CTRL,
++			   an_ctrl);
++	if (ret)
++		return ret;
++	ret = regmap_write(map, ZX201_RJ45_MII_CTRL + ZX201_MII_DIG_CTRL1,
++			   dig_ctrl1);
++	if (ret)
++		return ret;
++	return regmap_write(map, ZX201_RJ45_MII_CTRL, bmcr);
++}
++
++static int zx201_ensure_rj45_sgmii_vend2(struct regmap *map, int speed,
++					 int duplex, bool sgmii_an)
++{
++	u32 an_ctrl, dig_ctrl1, bmcr;
++	unsigned int cur_an = 0, cur_dig = 0, cur_bmcr = 0;
++	bool bmcr_ok;
++
++	zx201_sgmii_vend2_values(speed, duplex, sgmii_an,
++				 &an_ctrl, &dig_ctrl1, &bmcr);
++	if (regmap_read(map, ZX201_RJ45_MII_CTRL + ZX201_MII_AN_CTRL, &cur_an) ||
++	    regmap_read(map, ZX201_RJ45_MII_CTRL + ZX201_MII_DIG_CTRL1, &cur_dig) ||
++	    regmap_read(map, ZX201_RJ45_MII_CTRL, &cur_bmcr))
++		return zx201_apply_rj45_sgmii_vend2(map, speed, duplex,
++						    sgmii_an);
++
++	if (sgmii_an)
++		bmcr_ok = !!(cur_bmcr & BMCR_ANENABLE);
++	else
++		bmcr_ok = (cur_bmcr & (BMCR_ANENABLE | BMCR_SPEED1000 |
++				       BMCR_SPEED100 | BMCR_FULLDPLX)) == bmcr;
++
++	if ((cur_an & 0x1fU) == an_ctrl &&
++	    (cur_dig & (0x2000U | ZX201_MII_MAC_AUTO_SW | ZX201_MII_2G5_EN)) == dig_ctrl1 &&
++	    bmcr_ok)
++		return 0;
++
++	return zx201_apply_rj45_sgmii_vend2(map, speed, duplex, sgmii_an);
+ }
+ 
+ static int zx201_mac_configure(struct regmap *map, unsigned int base,
+@@ -418,13 +574,76 @@
  	return zx201_mac_configure(map, ZX201_INNERPORT_MAC, 0);
  }
  
@@ -275,7 +409,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	if (!node)
  		return -ENODEV;
  	phydev = of_phy_find_device(node);
-@@ -439,7 +543,7 @@
+@@ -439,7 +658,7 @@
  		ret = 0; /* netdev owns PHY init once attached */
  		goto out;
  	}
@@ -284,7 +418,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	ret = phy_init_hw(phydev);
  	if (ret)
  		goto out;
-@@ -453,42 +557,148 @@
+@@ -453,42 +672,190 @@
  	return ret;
  }
  
@@ -294,7 +428,8 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 -	int ret;
 +static int zx201_configure_rj45_port(struct device *dev, struct regmap *map,
 +				     phy_interface_t iface, int speed,
-+				     int duplex)
++				     int duplex, bool sgmii_an,
++				     bool verify_link)
 +{
 +	const bool is_2500x = (iface == PHY_INTERFACE_MODE_2500BASEX);
 +	const u32 *profile = is_2500x ? zx201_uni_2500x_profile :
@@ -357,11 +492,25 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				       200, 250000);
  	if (ret)
 -		return ret;
+-	usleep_range(200, 250);
+-
+-	ret = regmap_write(map, ZX201_RJ45_PCS_CTRL + ZX201_PCS_CTRL2,
+-			   ZX201_PCS_TYPE_2500X);
+-	if (ret)
+-		return ret;
+-	ret = regmap_clear_bits(map, ZX201_RJ45_PMA_CTRL, BMCR_SPEED100);
+-	if (ret)
+-		return ret;
+-	ret = zx201_pcs_restart(map, ZX201_RJ45_PMA_CTRL);
+-	if (ret)
+-		return ret;
+-	return zx201_mac_configure(map, ZX201_RJ45_MAC, 6);
 +		dev_dbg(dev,
 +			"XMAC3 %s SerDes lock pending (0x0800cc=%#x, mask=%#x)\n",
 +			phy_modes(iface), val, lock_mask);
- 	usleep_range(200, 250);
- 
++	/* OEM xmac_sgmii_conf() @ 0x13838 delays 2 ms after uni_serdes_init(3). */
++	usleep_range(2000, 2500);
++
 +	if (is_2500x) {
 +		ret = regmap_write(map, ZX201_RJ45_PCS_CTRL + ZX201_PCS_CTRL2,
 +				   ZX201_PCS_TYPE_2500X);
@@ -374,79 +523,114 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +		ret = zx201_pcs_restart(map, ZX201_RJ45_PMA_CTRL);
 +		if (ret)
 +			return ret;
-+		return zx201_mac_configure(map, ZX201_RJ45_MAC, 6);
-+	}
-+
-+	/* xpcs_1g_mode_conf() + fixed AN-disabled SGMII mode 2 configuration */
- 	ret = regmap_write(map, ZX201_RJ45_PCS_CTRL + ZX201_PCS_CTRL2,
--			   ZX201_PCS_TYPE_2500X);
-+			   ZX201_PCS_TYPE_1000X);
-+	if (ret)
-+		return ret;
-+	ret = regmap_clear_bits(map,
-+				ZX201_RJ45_PCS_CTRL + ZX201_PCS_VR_XAUI_CTRL,
-+				BIT(0));
- 	if (ret)
- 		return ret;
- 	ret = regmap_clear_bits(map, ZX201_RJ45_PMA_CTRL, BMCR_SPEED100);
- 	if (ret)
- 		return ret;
--	ret = zx201_pcs_restart(map, ZX201_RJ45_PMA_CTRL);
--	if (ret)
--		return ret;
--	return zx201_mac_configure(map, ZX201_RJ45_MAC, 6);
-+	ret = regmap_clear_bits(map, ZX201_RJ45_PCS_CTRL, BMCR_SPEED100);
-+	if (ret)
-+		return ret;
-+	ret = zx201_pcs_restart(map, ZX201_RJ45_PCS_CTRL);
-+	if (ret)
-+		return ret;
-+	regmap_read_poll_timeout(map,
-+				 ZX201_RJ45_PCS_CTRL + ZX201_PCS_VR_DIG_STS,
-+				 val,
-+				 FIELD_GET(ZX201_PCS_PSEQ_MASK, val) ==
-+				 ZX201_PCS_PSEQ_GOOD,
-+				 500, 20000);
-+
-+	if (iface == PHY_INTERFACE_MODE_SGMII) {
-+		unsigned int bmcr = (duplex == DUPLEX_HALF) ? 0U :
-+							      BMCR_FULLDPLX;
++		ret = zx201_mac_configure(map, ZX201_RJ45_MAC, 6);
++		if (ret)
++			return ret;
++	} else {
++		u32 pre_bmcr = (duplex == DUPLEX_HALF) ? 0U : BMCR_FULLDPLX;
 +
 +		if (speed == SPEED_100)
-+			bmcr |= BMCR_SPEED100;
++			pre_bmcr |= BMCR_SPEED100;
 +		else if (speed != SPEED_10)
-+			bmcr |= BMCR_SPEED1000;
++			pre_bmcr |= BMCR_SPEED1000;
 +
-+		ret = regmap_write(map,
-+				   ZX201_RJ45_MII_CTRL + ZX201_MII_AN_CTRL,
-+				   ZX201_MII_SGMII_LINK_STS |
-+				   FIELD_PREP(ZX201_MII_PCS_MODE_MASK, 2));
++		/* OEM xpcs_1g_mode_conf() @ 0x15c60 + SGMII AN config */
++		ret = regmap_write(map, ZX201_RJ45_PCS_CTRL + ZX201_PCS_CTRL2,
++				   ZX201_PCS_TYPE_1000X);
 +		if (ret)
 +			return ret;
-+		ret = regmap_write(map,
-+				   ZX201_RJ45_MII_CTRL + ZX201_MII_DIG_CTRL1,
-+				   0x2000);
++		ret = regmap_clear_bits(map,
++					ZX201_RJ45_PCS_CTRL + ZX201_PCS_VR_XAUI_CTRL,
++					BIT(0));
 +		if (ret)
 +			return ret;
-+		ret = regmap_write(map, ZX201_RJ45_MII_CTRL, bmcr);
++		ret = regmap_clear_bits(map, ZX201_RJ45_PMA_CTRL, BMCR_SPEED100);
 +		if (ret)
 +			return ret;
++		ret = regmap_clear_bits(map, ZX201_RJ45_PCS_CTRL, BMCR_SPEED100);
++		if (ret)
++			return ret;
++		ret = regmap_write(map, ZX201_RJ45_MII_CTRL, pre_bmcr);
++		if (ret)
++			return ret;
++		ret = zx201_pcs_restart_pseq(map, ZX201_RJ45_PCS_CTRL);
++		if (ret)
++			return ret;
++
++		if (iface == PHY_INTERFACE_MODE_SGMII) {
++			ret = zx201_apply_rj45_sgmii_vend2(map, speed, duplex,
++							   sgmii_an);
++			if (ret)
++				return ret;
++		}
++
++		mac_speed = (speed == SPEED_10) ? 7U :
++			    (speed == SPEED_100) ? 4U : 3U;
++		ret = zx201_mac_configure(map, ZX201_RJ45_MAC, mac_speed);
++		if (ret)
++			return ret;
++		if (duplex == DUPLEX_HALF) {
++			ret = regmap_set_bits(map,
++					      ZX201_RJ45_MAC + ZX201_MAC_DUPLEX,
++					      ZX201_MAC_HALF_DUPLEX);
++			if (ret)
++				return ret;
++		}
++		if (iface == PHY_INTERFACE_MODE_SGMII) {
++			ret = zx201_ensure_rj45_sgmii_vend2(map, speed, duplex,
++							    sgmii_an);
++			if (ret)
++				return ret;
++		}
 +	}
 +
-+	mac_speed = (speed == SPEED_10) ? 7U :
-+		    (speed == SPEED_100) ? 4U : 3U;
-+	ret = zx201_mac_configure(map, ZX201_RJ45_MAC, mac_speed);
-+	if (ret)
-+		return ret;
-+	if (duplex == DUPLEX_HALF)
-+		return regmap_set_bits(map,
-+				       ZX201_RJ45_MAC + ZX201_MAC_DUPLEX,
-+				       ZX201_MAC_HALF_DUPLEX);
++	if (!verify_link)
++		return 0;
++
++	/*
++	 * Verify live XMAC3 PCS link (0x0b0021 BIT(1)). If the first bring-up
++	 * missed the peer SerDes window, re-toggle 0x080054 once and re-check.
++	 */
++	val = 0;
++	regmap_read_poll_timeout(map, ZX201_INNERPORT_STATUS, val,
++				 val & ZX201_INNERPORT_XMAC3_LINK,
++				 1000, 100000);
++	if (!(val & ZX201_INNERPORT_XMAC3_LINK)) {
++		regmap_clear_bits(map, ZX201_RJ45_UNI_CTRL, BIT(0));
++		usleep_range(200, 250);
++		regmap_set_bits(map, ZX201_RJ45_UNI_CTRL, BIT(0));
++		regmap_read_poll_timeout(map, ZX201_RJ45_PLL_STATUS, val,
++					 (val & lock_mask) == lock_mask,
++					 200, 100000);
++		usleep_range(2000, 2500);
++		if (iface == PHY_INTERFACE_MODE_SGMII)
++			zx201_ensure_rj45_sgmii_vend2(map, speed, duplex,
++						      sgmii_an);
++		val = 0;
++		regmap_read_poll_timeout(map, ZX201_INNERPORT_STATUS, val,
++					 val & ZX201_INNERPORT_XMAC3_LINK,
++					 1000, 150000);
++	}
++	if (!(val & ZX201_INNERPORT_XMAC3_LINK)) {
++		unsigned int pll = 0, bmcr = 0, bmsr = 0, dig1 = 0;
++		unsigned int an_ctrl = 0, an_sts = 0;
++
++		regmap_read(map, ZX201_RJ45_PLL_STATUS, &pll);
++		regmap_read(map, ZX201_RJ45_MII_CTRL, &bmcr);
++		regmap_read(map, ZX201_RJ45_MII_CTRL + ZX201_MII_STS, &bmsr);
++		regmap_read(map, ZX201_RJ45_MII_CTRL + ZX201_MII_DIG_CTRL1, &dig1);
++		regmap_read(map, ZX201_RJ45_MII_CTRL + ZX201_MII_AN_CTRL, &an_ctrl);
++		regmap_read(map, ZX201_RJ45_MII_CTRL + ZX201_MII_AN_INTR_STS, &an_sts);
++		dev_warn(dev,
++			 "XMAC3 %s link down after sync (0x0800cc=%#x 0x0b0021=%#x bmcr=%#x bmsr=%#x dig1=%#x an_ctrl=%#x an_sts=%#x)\n",
++			 phy_modes(iface), pll, val, bmcr, bmsr, dig1,
++			 an_ctrl, an_sts);
++	}
 +	return 0;
  }
  
  static void zx201_disable_pon(void *context)
-@@ -585,6 +795,95 @@
+@@ -585,6 +952,118 @@
  }
  static DEVICE_ATTR_ADMIN_RO(miniolt_gpon_counters);
  
@@ -458,6 +642,29 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +		id = phydev->c45_ids.device_ids[MDIO_MMD_PMAPMD];
 +	return (id & 0xfffffff0U) == 0x001cc840U ||
 +	       (id & 0xfffffff0U) == 0x001cc830U;
++}
++
++static bool zx201_phy_uses_sgmii_an(const struct phy_device *phydev)
++{
++	u32 id;
++
++	if (!phydev)
++		return true;
++	id = phydev->phy_id;
++	if (!id && phydev->is_c45)
++		id = phydev->c45_ids.device_ids[MDIO_MMD_PMAPMD];
++	/*
++	 * Realtek RTL8221B/8226B disables SerDes AN in rtl822xb_config_init()
++	 * (SDS 0x02=0x71d0) and Motorcomm YT8821 disables it in
++	 * yt8821_serdes_init(). Non-rate-matching PHYs such as ZTE ZX279051
++	 * (and GPY211C under phy_connect_direct without phylink config_inband)
++	 * keep SGMII CL37 in-band AN enabled.
++	 */
++	if (zx201_phy_is_realtek_2g5(phydev))
++		return false;
++	if ((id & ZX201_PHY_ID_YT8821_MASK) == ZX201_PHY_ID_YT8821)
++		return false;
++	return true;
 +}
 +
 +static int zx201_c45_generic_status_locked(struct phy_device *phydev,
@@ -542,7 +749,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  static int zx201_rj45_phy_status(struct device *dev, unsigned int *speed,
  				bool *full_duplex)
  {
-@@ -593,7 +892,7 @@
+@@ -593,7 +1072,7 @@
  	bool link;
  	int ret;
  
@@ -551,7 +758,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	if (!np)
  		return -ENODEV;
  	phydev = of_phy_find_device(np);
-@@ -601,36 +900,62 @@
+@@ -601,44 +1080,104 @@
  	if (!phydev)
  		return -ENODEV;
  
@@ -608,6 +815,39 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +			break;
 +		}
 +		ret = 1;
++	} else if (phydev->phy_id == ZX201_PHY_ID_ZX279051) {
++		unsigned int code;
++
++		ret = __phy_read(phydev, ZX201_ZX279051_GE_STATUS);
++		if (ret < 0)
++			goto out_unlock;
++		if (!(ret & ZX201_ZX279051_GE_LINK)) {
++			ret = 0;
++			goto out_unlock;
++		}
++		code = FIELD_GET(ZX201_ZX279051_GE_SPEED, (unsigned int)ret);
++		switch (code) {
++		case 0:
++		case 1:
++			*speed = SPEED_10;
++			break;
++		case 2:
++		case 3:
++			*speed = SPEED_100;
++			break;
++		case 4:
++		case 5:
++			*speed = SPEED_1000;
++			break;
++		case 6:
++			*speed = SPEED_2500;
++			break;
++		default:
++			*speed = 0;
++			break;
++		}
++		*full_duplex = !!(code & 1) || code == 6;
++		ret = 1;
 +	} else if (phydev->is_c45) {
 +		ret = zx201_c45_generic_status_locked(phydev, speed, full_duplex);
 +	} else {
@@ -643,7 +883,45 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  }
  
  static ssize_t ethernet_links_show(struct device *dev,
-@@ -713,6 +1038,17 @@
+ 				   struct device_attribute *attr, char *buf)
+ {
+ 	struct regmap *map = dev_get_drvdata(dev);
+-	unsigned int cpu_pll, cpu_rx, rj45_pll, speed = 0;
+-	bool full_duplex = false;
++	unsigned int cpu_pll, cpu_rx, rj45_pll, pcs_ctrl2 = 0, speed = 0;
++	bool full_duplex = false, is_2500x;
++	u32 rj45_lock_mask;
+ 	ssize_t len;
+ 	int ret;
+ 
+@@ -647,13 +1186,20 @@
+ 		ret = regmap_read(map, ZX201_UNI_RX_STATUS, &cpu_rx);
+ 	if (!ret)
+ 		ret = regmap_read(map, ZX201_RJ45_PLL_STATUS, &rj45_pll);
+-	if (ret)
+-		return ret;
+-
+-	len = sysfs_emit(buf, "cpu_10g_pll_locked=%u cpu_10g_cdr_locked=%u rj45_2500basex_pll_locked=%u\n",
++	if (!ret)
++		ret = regmap_read(map, ZX201_RJ45_PCS_CTRL + ZX201_PCS_CTRL2,
++				  &pcs_ctrl2);
++	if (ret)
++		return ret;
++
++	is_2500x = (pcs_ctrl2 & 0xfU) == ZX201_PCS_TYPE_2500X;
++	rj45_lock_mask = is_2500x ? ZX201_RJ45_PLL_LOCK :
++				    ZX201_RJ45_PLL_LOCK_SGMII;
++	len = sysfs_emit(buf, "cpu_10g_pll_locked=%u cpu_10g_cdr_locked=%u rj45_2500basex_pll_locked=%u rj45_mode=%s rj45_pll_reg=%#x\n",
+ 			 !!(cpu_pll & ZX201_UNI_PLL_LOCK), !!(cpu_rx & ZX201_UNI_CDR_LOCK),
+-			 (rj45_pll & ZX201_RJ45_PLL_LOCK) == ZX201_RJ45_PLL_LOCK);
+-	ret = regmap_read(map, 0x0b0021, &cpu_pll);
++			 (rj45_pll & rj45_lock_mask) == rj45_lock_mask,
++			 is_2500x ? "2500base-x" : "sgmii", rj45_pll);
++	ret = regmap_read(map, ZX201_INNERPORT_STATUS, &cpu_pll);
+ 	if (ret)
+ 		return ret;
+ 	len += sysfs_emit_at(buf, len,
+@@ -713,6 +1259,16 @@
  
  struct zx201_bus {
  	struct spi_device *spi;
@@ -655,13 +933,12 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +	phy_interface_t rj45_cur_iface;
 +	int rj45_cur_speed;
 +	int rj45_cur_duplex;
-+	phy_interface_t rj45_req_iface;
-+	int rj45_req_speed;
-+	int rj45_req_duplex;
++	bool rj45_cur_sgmii_an;
++	atomic_t rj45_link_dropped;
  	u32 frame_gap_us;
  	bool split_write;
  };
-@@ -830,8 +1166,106 @@
+@@ -830,8 +1386,152 @@
  	.cache_type = REGCACHE_NONE,
  };
  
@@ -669,34 +946,103 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +{
 +	struct zx201_bus *bus = container_of(work, struct zx201_bus,
 +					     rj45_sync_work);
-+	phy_interface_t iface;
-+	int speed, duplex, ret;
++	struct phy_device *phydev;
++	phy_interface_t iface, target_iface;
++	int speed, duplex, target_speed, target_duplex, ret;
++	bool link, sgmii_an, changed, dropped;
 +
-+	mutex_lock(&bus->rj45_lock);
-+	iface = READ_ONCE(bus->rj45_req_iface);
-+	speed = READ_ONCE(bus->rj45_req_speed);
-+	duplex = READ_ONCE(bus->rj45_req_duplex);
-+	if (iface == bus->rj45_cur_iface && speed == bus->rj45_cur_speed &&
-+	    duplex == bus->rj45_cur_duplex) {
-+		mutex_unlock(&bus->rj45_lock);
++	if (!bus->rj45_phy_np)
++		return;
++
++	phydev = of_phy_find_device(bus->rj45_phy_np);
++	if (!phydev)
++		return;
++
++	mutex_lock(&phydev->lock);
++	link = !!phydev->link;
++	iface = phydev->interface;
++	speed = phydev->speed;
++	duplex = phydev->duplex;
++	sgmii_an = (iface == PHY_INTERFACE_MODE_SGMII) &&
++		   zx201_phy_uses_sgmii_an(phydev);
++	mutex_unlock(&phydev->lock);
++	put_device(&phydev->mdio.dev);
++
++	if (!link) {
++		atomic_set(&bus->rj45_link_dropped, 1);
 +		return;
 +	}
 +
-+	ret = zx201_configure_rj45_port(&bus->spi->dev, bus->regmap, iface,
-+					speed, duplex);
++	/*
++	 * Rate-matching PHYs (RTL8226B/8221B, etc.) keep phydev->interface at
++	 * 2500BASE-X across all copper speeds, so XMAC3 stays at 2500M/Full
++	 * with zero SPI writes once PCS link is confirmed. Non-rate-matching
++	 * PHYs (such as ZX279051) switch phydev->interface to SGMII at
++	 * 10/100/1000M and require SGMII CL37 AN + clean re-arm on reconnect.
++	 */
++	if (iface == PHY_INTERFACE_MODE_2500BASEX) {
++		target_iface = PHY_INTERFACE_MODE_2500BASEX;
++		target_speed = SPEED_2500;
++		target_duplex = DUPLEX_FULL;
++		sgmii_an = false;
++	} else if (iface == PHY_INTERFACE_MODE_SGMII ||
++		   iface == PHY_INTERFACE_MODE_1000BASEX) {
++		target_iface = iface;
++		target_speed = speed > 0 ? speed : SPEED_1000;
++		target_duplex = (duplex == DUPLEX_HALF) ?
++				DUPLEX_HALF : DUPLEX_FULL;
++	} else {
++		return;
++	}
++
++	mutex_lock(&bus->rj45_lock);
++	changed = (target_iface != bus->rj45_cur_iface ||
++		   target_speed != bus->rj45_cur_speed ||
++		   target_duplex != bus->rj45_cur_duplex ||
++		   sgmii_an != bus->rj45_cur_sgmii_an);
++	dropped = !!atomic_xchg(&bus->rj45_link_dropped, 0);
++
++	if (!changed) {
++		unsigned int status = 0;
++
++		if (!dropped) {
++			mutex_unlock(&bus->rj45_lock);
++			return;
++		}
++		/*
++		 * Fast-path for 2500BASE-X rate-matching PHYs: skip SPI writes
++		 * if XMAC3 PCS link is already up; self-heal if link was lost.
++		 * Same-mode SGMII reconnects (e.g. ZX279051 1G replug/ifup)
++		 * always re-arm XMAC3 to cleanly restart SGMII CL37 AN.
++		 */
++		if (target_iface == PHY_INTERFACE_MODE_2500BASEX &&
++		    !regmap_read(bus->regmap, ZX201_INNERPORT_STATUS, &status) &&
++		    (status & ZX201_INNERPORT_XMAC3_LINK)) {
++			mutex_unlock(&bus->rj45_lock);
++			return;
++		}
++	}
++
++	ret = zx201_configure_rj45_port(&bus->spi->dev, bus->regmap,
++					target_iface, target_speed,
++					target_duplex, sgmii_an, true);
 +	if (ret) {
++		atomic_set(&bus->rj45_link_dropped, 1);
 +		dev_warn(&bus->spi->dev,
 +			 "failed to reconfigure XMAC3 for %s %dM/%s: %d\n",
-+			 phy_modes(iface), speed,
-+			 duplex == DUPLEX_HALF ? "Half" : "Full", ret);
++			 phy_modes(target_iface), target_speed,
++			 target_duplex == DUPLEX_HALF ? "Half" : "Full", ret);
 +	} else {
-+		bus->rj45_cur_iface = iface;
-+		bus->rj45_cur_speed = speed;
-+		bus->rj45_cur_duplex = duplex;
++		bus->rj45_cur_iface = target_iface;
++		bus->rj45_cur_speed = target_speed;
++		bus->rj45_cur_duplex = target_duplex;
++		bus->rj45_cur_sgmii_an = sgmii_an;
 +		dev_info(&bus->spi->dev,
-+			 "XMAC3 switched to %s (%dMbps/%s)\n",
-+			 phy_modes(iface), speed,
-+			 duplex == DUPLEX_HALF ? "Half" : "Full");
++			 "XMAC3 %s to %s (%dMbps/%s, sgmii_an=%u)\n",
++			 changed ? "switched" : "re-armed",
++			 phy_modes(target_iface), target_speed,
++			 target_duplex == DUPLEX_HALF ? "Half" : "Full",
++			 sgmii_an);
 +	}
 +	mutex_unlock(&bus->rj45_lock);
 +}
@@ -707,47 +1053,24 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +	struct zx201_bus *bus = container_of(nb, struct zx201_bus, netdev_nb);
 +	struct net_device *ndev = netdev_notifier_info_to_dev(ptr);
 +	struct phy_device *phydev;
-+	phy_interface_t target_iface;
-+	int target_speed, target_duplex;
 +
-+	if (event != NETDEV_CHANGE && event != NETDEV_UP)
++	if (event != NETDEV_CHANGE && event != NETDEV_UP &&
++	    event != NETDEV_DOWN)
 +		return NOTIFY_DONE;
 +	if (!ndev || !ndev->phydev || !bus->rj45_phy_np)
 +		return NOTIFY_DONE;
 +
 +	phydev = ndev->phydev;
-+	if (phydev->mdio.dev.of_node != bus->rj45_phy_np || !phydev->link)
++	if (phydev->mdio.dev.of_node != bus->rj45_phy_np)
 +		return NOTIFY_DONE;
 +
-+	/*
-+	 * Rate-matching PHYs (RTL8226B/8221B, etc.) keep phydev->interface at
-+	 * 2500BASE-X across all copper speeds, so XMAC3 stays at 2500M/Full
-+	 * with zero SPI writes. Non-rate-matching PHYs (such as ZX279051)
-+	 * switch phydev->interface to SGMII at 10/100/1000M.
-+	 */
-+	if (phydev->interface == PHY_INTERFACE_MODE_2500BASEX) {
-+		target_iface = PHY_INTERFACE_MODE_2500BASEX;
-+		target_speed = SPEED_2500;
-+		target_duplex = DUPLEX_FULL;
-+	} else if (phydev->interface == PHY_INTERFACE_MODE_SGMII ||
-+		   phydev->interface == PHY_INTERFACE_MODE_1000BASEX) {
-+		target_iface = phydev->interface;
-+		target_speed = phydev->speed > 0 ? phydev->speed : SPEED_1000;
-+		target_duplex = (phydev->duplex == DUPLEX_HALF) ?
-+				DUPLEX_HALF : DUPLEX_FULL;
-+	} else {
++	if (event == NETDEV_DOWN || !netif_running(ndev) ||
++	    !netif_carrier_ok(ndev)) {
++		atomic_set(&bus->rj45_link_dropped, 1);
 +		return NOTIFY_DONE;
 +	}
 +
-+	if (target_iface != READ_ONCE(bus->rj45_cur_iface) ||
-+	    target_speed != READ_ONCE(bus->rj45_cur_speed) ||
-+	    target_duplex != READ_ONCE(bus->rj45_cur_duplex)) {
-+		WRITE_ONCE(bus->rj45_req_iface, target_iface);
-+		WRITE_ONCE(bus->rj45_req_speed, target_speed);
-+		WRITE_ONCE(bus->rj45_req_duplex, target_duplex);
-+		schedule_work(&bus->rj45_sync_work);
-+	}
-+
++	schedule_work(&bus->rj45_sync_work);
 +	return NOTIFY_DONE;
 +}
 +
@@ -768,7 +1091,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	struct zx201_bus *bus;
  	struct regmap *regmap;
  	unsigned int id;
-@@ -842,6 +1276,8 @@
+@@ -842,6 +1542,8 @@
  	if (!bus)
  		return -ENOMEM;
  	bus->spi = spi;
@@ -777,7 +1100,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	bus->split_write = of_property_read_bool(spi->dev.of_node, "zte,split-write");
  	of_property_read_u32(spi->dev.of_node, "zte,frame-gap-us", &bus->frame_gap_us);
  	if (bus->frame_gap_us > 1000)
-@@ -850,6 +1286,7 @@
+@@ -850,6 +1552,7 @@
  	regmap = devm_regmap_init(&spi->dev, NULL, bus, &zx201_regmap_config);
  	if (IS_ERR(regmap))
  		return dev_err_probe(&spi->dev, PTR_ERR(regmap), "regmap setup failed\n");
@@ -785,7 +1108,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	ret = regmap_read(regmap, ZX201_ID_REG, &id);
  	if (ret)
  		return dev_err_probe(&spi->dev, ret, "chip ID read failed\n");
-@@ -864,9 +1301,10 @@
+@@ -864,9 +1567,10 @@
  		dev_info(&spi->dev, "ZX279201 management interface, chip ID %08x\n", id);
  	}
  
@@ -799,7 +1122,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	ret = devm_add_action_or_reset(&spi->dev, zx201_disable_ports, regmap);
  	if (ret)
  		return ret;
-@@ -874,11 +1312,32 @@
+@@ -874,11 +1578,32 @@
  	ret = zx201_configure_cpu_port(regmap);
  	if (ret)
  		return dev_err_probe(&spi->dev, ret, "XMAC0 innerport 10GBASE-R setup failed\n");
@@ -810,12 +1133,12 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +	bus->rj45_cur_speed = (rj45_iface == PHY_INTERFACE_MODE_2500BASEX) ?
 +			      SPEED_2500 : SPEED_1000;
 +	bus->rj45_cur_duplex = DUPLEX_FULL;
-+	bus->rj45_req_iface = bus->rj45_cur_iface;
-+	bus->rj45_req_speed = bus->rj45_cur_speed;
-+	bus->rj45_req_duplex = bus->rj45_cur_duplex;
++	bus->rj45_cur_sgmii_an = (rj45_iface == PHY_INTERFACE_MODE_SGMII);
++	atomic_set(&bus->rj45_link_dropped, 0);
 +	ret = zx201_configure_rj45_port(&spi->dev, regmap, bus->rj45_cur_iface,
 +					bus->rj45_cur_speed,
-+					bus->rj45_cur_duplex);
++					bus->rj45_cur_duplex,
++					bus->rj45_cur_sgmii_an, false);
 +	if (ret)
 +		return dev_err_probe(&spi->dev, ret, "XMAC3 %s setup failed\n",
 +				     phy_modes(rj45_iface));
