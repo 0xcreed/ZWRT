@@ -272,7 +272,7 @@ function appendDynListItems(section_id, optName, newItems) {
 	var dlEl = document.getElementById('cbid.lumen.' + section_id + '.' + optName);
 	var inst = dlEl ? dom.findClassInstance(dlEl) : null;
 	if (!inst || typeof inst.getValue !== 'function' || typeof inst.setValue !== 'function')
-		return;
+		return 0;
 	var cur = toArrayClean(inst.getValue());
 	var added = 0;
 	(newItems || []).forEach(function(item) {
@@ -283,69 +283,41 @@ function appendDynListItems(section_id, optName, newItems) {
 		}
 	});
 	inst.setValue(cur);
-	if (added > 0)
-		ui.addTimeLimitedNotification(null, E('p', _('已添加 ') + added + _(' 条网段')), 1800, 'info');
+	return added;
 }
 
 function renderAclPresetButtons(section_id, st) {
 	st = st || {};
 	var btns = [];
-
-	btns.push(E('button', {
-		'type': 'button',
-		'class': 'btn cbi-button cbi-button-neutral',
-		'style': 'padding:1px 8px;font-size:12px;',
-		'click': function(ev) {
-			ev.preventDefault();
-			appendDynListItems(section_id, 'acl_cidr', [ '192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12' ]);
-		}
-	}, _('+ IPv4 私网全段')));
-
-	if (st.lan_cidr) {
-		btns.push(E('button', {
+	var makePresetBtn = function(label, cidrs) {
+		return E('button', {
 			'type': 'button',
 			'class': 'btn cbi-button cbi-button-neutral',
 			'style': 'padding:1px 8px;font-size:12px;',
 			'click': function(ev) {
 				ev.preventDefault();
-				appendDynListItems(section_id, 'acl_cidr', [ st.lan_cidr ]);
+				var added = appendDynListItems(section_id, 'acl_cidr', cidrs);
+				var btn = ev.currentTarget;
+				if (btn) {
+					btn.textContent = added > 0 ? ('✓ +' + added) : _('✓ 已存在');
+					window.setTimeout(function() { btn.textContent = label; }, 1400);
+				}
 			}
-		}, _('+ LAN (') + st.lan_cidr + ')'));
-	}
+		}, label);
+	};
 
-	if (st.ipv6_prefix64) {
-		btns.push(E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-neutral',
-			'style': 'padding:1px 8px;font-size:12px;',
-			'click': function(ev) {
-				ev.preventDefault();
-				appendDynListItems(section_id, 'acl_cidr', [ st.ipv6_prefix64 ]);
-			}
-		}, _('+ 本机 IPv6 /64')));
-	}
+	btns.push(makePresetBtn(_('+ IPv4 私网全段'), [ '192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12' ]));
 
-	if (st.ipv6_prefix48) {
-		btns.push(E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-neutral',
-			'style': 'padding:1px 8px;font-size:12px;',
-			'click': function(ev) {
-				ev.preventDefault();
-				appendDynListItems(section_id, 'acl_cidr', [ st.ipv6_prefix48 ]);
-			}
-		}, _('+ 运营商 IPv6 /48')));
-	}
+	if (st.lan_cidr)
+		btns.push(makePresetBtn(_('+ LAN (') + st.lan_cidr + ')', [ st.lan_cidr ]));
 
-	btns.push(E('button', {
-		'type': 'button',
-		'class': 'btn cbi-button cbi-button-neutral',
-		'style': 'padding:1px 8px;font-size:12px;',
-		'click': function(ev) {
-			ev.preventDefault();
-			appendDynListItems(section_id, 'acl_cidr', [ 'fc00::/7', 'fe80::/10' ]);
-		}
-	}, _('+ IPv6 本地网段')));
+	if (st.ipv6_prefix64)
+		btns.push(makePresetBtn(_('+ 本机 IPv6 /64'), [ st.ipv6_prefix64 ]));
+
+	if (st.ipv6_prefix48)
+		btns.push(makePresetBtn(_('+ 运营商 IPv6 /48'), [ st.ipv6_prefix48 ]));
+
+	btns.push(makePresetBtn(_('+ IPv6 本地网段'), [ 'fc00::/7', 'fe80::/10' ]));
 
 	return E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;' }, btns);
 }

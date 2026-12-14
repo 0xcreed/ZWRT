@@ -165,6 +165,7 @@ return view.extend({
 
 			var quickBtns = [
 				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-action',
 					'click': function(ev) {
 						ev.preventDefault();
@@ -175,6 +176,7 @@ return view.extend({
 
 			if (lanCidr) {
 				quickBtns.push(E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-neutral',
 					'click': function(ev) {
 						ev.preventDefault();
@@ -185,6 +187,7 @@ return view.extend({
 
 			if (lanV6Prefix) {
 				quickBtns.push(E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-neutral',
 					'click': function(ev) {
 						ev.preventDefault();

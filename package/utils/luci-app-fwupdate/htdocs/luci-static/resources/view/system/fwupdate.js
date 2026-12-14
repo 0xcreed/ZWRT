@@ -188,7 +188,7 @@ return view.extend({
 			if (keep)
 				ui.awaitReconnect(window.location.host);
 			else
-				ui.awaitReconnect('192.168.5.1', 'immortalwrt.lan');
+				ui.awaitReconnect(window.location.host, '192.168.5.1', '192.168.1.1', 'immortalwrt.lan');
 		}).catch(function(err) {
 			ui.hideModal();
 			ui.addNotification(null, E('p', _('The firmware was not installed: %s').format(err.message || err)), 'danger');
@@ -217,6 +217,7 @@ return view.extend({
 
 		var actions = [
 			E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-action',
 				'click': ui.createHandlerFn(this, 'handleCheck')
 			}, _('Check now'))
@@ -224,17 +225,20 @@ return view.extend({
 
 		if (st.update == 'available' || st.update == 'ignored')
 			actions.push(' ', E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-positive important',
 				'click': ui.createHandlerFn(this, 'handleInstall', st)
 			}, _('Download and install…')));
 
 		if (st.update == 'available')
 			actions.push(' ', E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-neutral',
 				'click': ui.createHandlerFn(this, 'handleIgnore', img.parsed.revision)
 			}, _('Do not remind me of this version')));
 		else if (st.update == 'ignored')
 			actions.push(' ', E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-neutral',
 				'click': ui.createHandlerFn(this, 'handleIgnore', null)
 			}, _('Remind me again')));

@@ -1192,7 +1192,8 @@ body.modal-overlay-active #modal_overlay {
 	margin-bottom: 12px;
 }
 
-.modal > .button-row {
+.modal > .button-row,
+.modal > .cbi-section > .button-row {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -1203,7 +1204,8 @@ body.modal-overlay-active #modal_overlay {
 	border-top: 1px solid var(--awrt-divider);
 }
 
-.modal > .button-row > :first-child {
+.modal > .button-row > :first-child,
+.modal > .cbi-section > .button-row > :first-child {
 	margin-right: auto;
 }
 
@@ -1273,4 +1275,69 @@ body.modal-overlay-active #modal_overlay {
 	opacity: 0;
 	pointer-events: none;
 	transition: opacity 0.2s ease;
+}
+
+/* LuCI 25.12 Tab Error Badges & UIDropdown State Machine (P3-02, P3-05, R-252) */
+.cbi-tabmenu > li[data-errors] {
+	display: inline-flex;
+	align-items: center;
+}
+
+.cbi-tabmenu > li[data-errors]::after,
+.cbi-tab-disabled[data-errors]::after {
+	content: attr(data-errors);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 16px;
+	height: 16px;
+	margin: 0 8px 0 -8px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--awrt-err, #dc2626);
+	color: #fff;
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.cbi-dropdown > .more,
+.cbi-dropdown:not(.btn):not(.cbi-button) > ul > li[placeholder] {
+	display: none;
+}
+
+.cbi-dropdown[multiple][more] > .more,
+.cbi-dropdown[multiple][empty] > .more {
+	display: inline-flex;
+}
+
+.cbi-dropdown[open] > ul.preview {
+	display: flex;
+	visibility: hidden;
+}
+
+.cbi-dropdown > ul > li > form {
+	display: none;
+	margin: 0;
+	padding: 0;
+	pointer-events: none;
+}
+
+.cbi-dropdown[multiple][open] > ul.dropdown > li > form {
+	display: inline-flex;
+	margin-right: 6px;
+}
+
+.cbi-dropdown[optional][open] > ul.dropdown > li[placeholder] {
+	display: flex;
+}
+
+.cbi-dropdown.cbi-input-invalid {
+	border-color: var(--awrt-err, #dc2626);
+	box-shadow: 0 0 0 3px var(--awrt-err-soft, rgba(220, 38, 38, 0.16));
+}
+
+.modal .alert-message {
+	overflow-wrap: anywhere;
+	word-break: break-word;
 }

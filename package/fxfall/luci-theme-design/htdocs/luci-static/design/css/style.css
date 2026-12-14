@@ -2200,7 +2200,8 @@ body.modal-overlay-active #modal_overlay .modal .cbi-section-node-tabbed {
 	color: var(--model_text_color);
 }
 
-.modal > .button-row {
+.modal > .button-row,
+.modal > .cbi-section > .button-row {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -2212,7 +2213,8 @@ body.modal-overlay-active #modal_overlay .modal .cbi-section-node-tabbed {
 	border-top: 1px solid var(--border_color);
 }
 
-.modal > .button-row > :first-child {
+.modal > .button-row > :first-child,
+.modal > .cbi-section > .button-row > :first-child {
 	margin-right: auto;
 }
 
@@ -2307,13 +2309,17 @@ body.modal-overlay-active #modal_overlay {
 
 .spinning::before {
 	position: absolute;
-	top: 0;
-	bottom: 0;
-	left: .2em;
-	width: 32px;
+	top: 50%;
+	left: 8px;
+	width: 16px;
+	height: 16px;
+	margin-top: -8px;
 	content: "";
-	/* background: url(../resources/icons/loading.gif) no-repeat center; */
-	background-size: 16px;
+	border: 2px solid currentColor;
+	border-right-color: transparent;
+	border-radius: 50%;
+	box-sizing: border-box;
+	animation: anim-rotate 0.75s linear infinite;
 }
 
 /* luci */
@@ -4362,7 +4368,8 @@ td.cbi-button, .cbi-button-apply,
     border-color: var(--active_color) !important;
 }
 
-.node-admin-status-processe, button.btn.cbi-button-negative {
+.node-admin-status-processes #view table button.btn.cbi-button-negative,
+.node-admin-status-processe #view table button.btn.cbi-button-negative {
     color: #fff !important;
     background-color: #617486 !important;
 }
@@ -5419,4 +5426,67 @@ body.node-admin-services-dockerman-overview[data-page="admin-services-dockerman"
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
     }
+}
+
+/* LuCI 25.12 Pre-Hardware Validation & Modal Polish (P3-01..P3-03, R-252) */
+input.cbi-input-invalid,
+select.cbi-input-invalid,
+textarea.cbi-input-invalid,
+.cbi-input-text.cbi-input-invalid,
+.cbi-input-password.cbi-input-invalid,
+.cbi-input-select.cbi-input-invalid,
+.cbi-dropdown.cbi-input-invalid,
+.cbi-input-invalid {
+    border-color: #ef4444 !important;
+    color: #ef4444 !important;
+    box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.22) !important;
+}
+
+.cbi-value-error {
+    color: #ef4444;
+    font-size: 0.85rem;
+    margin-top: 4px;
+}
+
+.cbi-tabmenu > li[data-errors] {
+    display: inline-flex;
+    align-items: center;
+}
+
+.cbi-tabmenu > li[data-errors]::after,
+.cbi-tab-disabled[data-errors]::after {
+    content: attr(data-errors);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    margin: 0 6px 0 -4px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background-color: #ef4444;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+button.btn.cbi-button-negative,
+.btn.cbi-button-negative,
+button.cbi-button-remove,
+.btn.cbi-button-remove {
+    background-color: #d9534f !important;
+    color: #fff !important;
+}
+
+button.btn.cbi-button-negative:hover,
+.btn.cbi-button-negative:hover,
+button.cbi-button-remove:hover,
+.btn.cbi-button-remove:hover {
+    background-color: #c9302c !important;
+}
+
+.modal .alert-message {
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }

@@ -107,6 +107,7 @@ return view.extend({
 		else
 			action = E('div', { 'class': 'cbi-page-actions' }, [
 				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-action important',
 					'click': ui.createHandlerFn(this, 'handleSwitch', other)
 				}, _('Switch to slot %d (%s) and reboot').format(other.slot, systemName(other.version)))

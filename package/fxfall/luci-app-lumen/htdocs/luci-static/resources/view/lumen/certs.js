@@ -20,50 +20,59 @@ function openManualCertModal(certId, onSaved) {
 	});
 
 	var errEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;margin-bottom:10px;' });
+	var cancelBtn = E('button', {
+		'type': 'button',
+		'class': 'btn cbi-button cbi-button-neutral',
+		'click': ui.hideModal
+	}, _('取消'));
+	var saveBtn = E('button', {
+		'type': 'button',
+		'class': 'btn cbi-button cbi-button-positive important',
+		'click': function() {
+			var cval = (certTa.value || '').trim();
+			var kval = (keyTa.value || '').trim();
+			if (!cval || !kval) {
+				errEl.textContent = _('证书链与私钥均不能为空。');
+				errEl.style.display = '';
+				return;
+			}
+			errEl.style.display = 'none';
+			cancelBtn.disabled = true;
+			saveBtn.disabled = true;
+			saveBtn.classList.add('spinning');
+			uci.save().then(function() { return uci.apply(); }).catch(function() {}).then(function() {
+				ui.changes.setIndicator(0);
+				return api.saveManualCert(certId, cval, kval);
+			}).then(function(res) {
+				if (res && res.ok) {
+					ui.hideModal();
+					ui.addTimeLimitedNotification(null, E('p', _('证书导入成功：') + (res.cn || certId)), 3000, 'info');
+					if (typeof onSaved === 'function')
+						onSaved();
+				} else {
+					cancelBtn.disabled = false;
+					saveBtn.disabled = false;
+					saveBtn.classList.remove('spinning');
+					errEl.textContent = _('证书校验失败：') + ((res && res.error) || 'invalid PEM');
+					errEl.style.display = '';
+				}
+			}).catch(function(err) {
+				cancelBtn.disabled = false;
+				saveBtn.disabled = false;
+				saveBtn.classList.remove('spinning');
+				errEl.textContent = _('导入异常：') + ((err && err.message) || err);
+				errEl.style.display = '';
+			});
+		}
+	}, _('保存并启用'));
 
 	ui.showModal(_('导入 PEM 证书 — ') + certId, [
 		errEl,
 		E('div', { 'style': 'margin-bottom:8px;' }, [ E('label', { 'style': 'font-weight:600;' }, _('证书链 (Fullchain PEM)')), certTa ]),
 		E('div', { 'style': 'margin-bottom:12px;' }, [ E('label', { 'style': 'font-weight:600;' }, _('私钥 (Private Key PEM)')), keyTa ]),
 		E('div', { 'class': 'button-row' }, [
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-neutral',
-				'click': ui.hideModal
-			}, _('取消')),
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-positive important',
-				'click': function() {
-					var cval = (certTa.value || '').trim();
-					var kval = (keyTa.value || '').trim();
-					if (!cval || !kval) {
-						errEl.textContent = _('证书链与私钥均不能为空。');
-						errEl.style.display = '';
-						return;
-					}
-					errEl.style.display = 'none';
-					ui.showModal(_('校验并导入证书'), [
-						E('p', { 'class': 'spinning' }, _('正在校验公私钥匹配性并热加载...'))
-					], 'cbi-modal');
-					uci.save().then(function() { return uci.apply(); }).catch(function() {}).then(function() {
-						ui.changes.setIndicator(0);
-						return api.saveManualCert(certId, cval, kval);
-					}).then(function(res) {
-						ui.hideModal();
-						if (res && res.ok) {
-							ui.addTimeLimitedNotification(null, E('p', _('证书导入成功：') + (res.cn || certId)), 3000, 'info');
-							if (typeof onSaved === 'function')
-								onSaved();
-						} else {
-							ui.addNotification(null, E('p', _('证书校验失败：') + ((res && res.error) || 'invalid PEM')), 'danger');
-						}
-					}).catch(function(err) {
-						ui.hideModal();
-						ui.addNotification(null, E('p', _('导入异常：') + (err.message || err)), 'danger');
-					});
-				}
-			}, _('保存并启用'))
+			cancelBtn,
+			saveBtn
 		])
 	], 'cbi-modal');
 }
@@ -294,7 +303,11 @@ return view.extend({
 						setField('api_id', ds.api_id || '');
 						setField('api_secret', ds.api_secret || '');
 						setField('ext_param', ds.ext_param || '');
-						ui.addTimeLimitedNotification(null, E('p', _('已填入 [') + (ds.name || ds['.name']) + _('] 的 API 凭据')), 2000, 'info');
+						var btn = ev.currentTarget;
+						if (btn) {
+							btn.textContent = _('✓ 已填入 ') + (ds.name || ds['.name']);
+							window.setTimeout(function() { btn.textContent = label; }, 1400);
+						}
 					}
 				}, label);
 			});

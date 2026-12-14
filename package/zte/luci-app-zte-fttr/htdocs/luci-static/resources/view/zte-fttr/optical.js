@@ -34,15 +34,23 @@ return view.extend({
 					'click': function() {
 						var doToggle = function() {
 							self.busy = true;
-							api.oltAction({
+							return api.oltAction({
 								cmd: o.blocked ? 'unisolate_onu' : 'isolate_onu',
 								onu_id: o.onu_id
-							}).then(function() {
-								return api.getDashboard();
-							}).then(function(d) {
+							}).then(function(res) {
+								if (res && res.ok === false) {
+									self.busy = false;
+									return res;
+								}
+								return api.getDashboard().then(function(d) {
+									self.busy = false;
+									dom.content(container, self.renderContent(d, container));
+									return res;
+								});
+							}).catch(function(err) {
 								self.busy = false;
-								dom.content(container, self.renderContent(d, container));
-							}).catch(function() { self.busy = false; });
+								throw err;
+							});
 						};
 						if (!o.blocked) {
 							api.confirmModal('手工隔离从光猫', '确认手工隔离从光猫 [' + (o.alias || o.sn) + ']？该节点发光器将被 PLOAM 关断。', '确认隔离', doToggle);

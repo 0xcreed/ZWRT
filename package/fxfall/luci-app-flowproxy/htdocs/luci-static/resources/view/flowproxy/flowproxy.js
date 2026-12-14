@@ -354,6 +354,7 @@ return view.extend({
                     content.push(makeBadge('warn', _('degraded (direct fallback)')));
                     content.push(' ');
                     content.push(E('button', {
+                        'type': 'button',
                         'class': 'btn cbi-button cbi-button-apply',
                         'style': 'margin-left: 8px;',
                         'click': ui.createHandlerFn(this, 'handleRestart')
@@ -368,6 +369,7 @@ return view.extend({
                     content.push(makeBadge('ok', _('running')));
                     content.push(' ' + ip + ' (' + (chains.join('+') || '-') + v6Tag + ') ');
                     content.push(E('button', {
+                        'type': 'button',
                         'class': 'btn cbi-button cbi-button-apply',
                         'style': 'margin-left: 8px;',
                         'click': ui.createHandlerFn(this, 'handleRestart')
@@ -394,6 +396,7 @@ return view.extend({
                         nNodes.push(makeBadge('warn', _('fw4 HW Offload Off')));
                         nNodes.push(' ');
                         nNodes.push(E('button', {
+                            'type': 'button',
                             'class': 'btn cbi-button cbi-button-apply',
                             'style': 'padding: 1px 8px; font-size: 12px;',
                             'click': L.bind(function() {
@@ -516,6 +519,7 @@ return view.extend({
                 }
                 abNodes.push(' ');
                 abNodes.push(E('button', {
+                    'type': 'button',
                     'class': 'btn cbi-button',
                     'style': 'margin-left:8px; padding: 1px 8px; font-size:12px;',
                     'click': L.bind(function() {
