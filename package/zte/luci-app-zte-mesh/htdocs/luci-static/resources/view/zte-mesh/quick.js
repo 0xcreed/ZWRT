@@ -128,6 +128,19 @@ return view.extend({
 		var hiddenChk = E('input', { 'type': 'checkbox', 'checked': cfg.hidden ? 'checked' : null });
 
 		var mloChk = E('input', { 'type': 'checkbox', 'checked': cfg.mlo_enable !== false ? 'checked' : null });
+		var wifi5CompatChk = E('input', { 'type': 'checkbox', 'checked': cfg.wifi5_compat ? 'checked' : null });
+
+		var iotEn = E('input', { 'type': 'checkbox', 'checked': cfg.iot_enabled ? 'checked' : null });
+		var iotSsid = E('input', { 'class': 'zmesh-input', 'type': 'text', 'maxlength': '32', 'value': cfg.iot_ssid || ((cfg.ssid || 'ZWRT') + '-IoT') });
+		var iotKey = E('input', { 'class': 'zmesh-input', 'type': 'password', 'value': cfg.iot_key || '', 'placeholder': '8~63 位 WPA2-PSK 密码（留空为开放网络）' });
+		var iotBox = E('div', { 'style': 'display:' + (cfg.iot_enabled ? 'flex' : 'none') + ';flex-direction:column;gap:12px;' }, [
+			E('div', { 'class': 'zmesh-row' }, [ E('label', {}, '2.4G IoT 专网名称 (SSID)'), iotSsid ]),
+			E('div', { 'class': 'zmesh-row' }, [ E('label', {}, '2.4G IoT 专网密码'), iotKey ])
+		]);
+		iotEn.addEventListener('change', function() {
+			iotBox.style.display = iotEn.checked ? 'flex' : 'none';
+		});
+
 		var guestEn = E('input', { 'type': 'checkbox', 'checked': cfg.guest_enabled ? 'checked' : null });
 		var guestSsid = E('input', { 'class': 'zmesh-input', 'type': 'text', 'value': cfg.guest_ssid || 'ZWRT-Guest' });
 		var guestKey = E('input', { 'class': 'zmesh-input', 'type': 'password', 'value': cfg.guest_key || '', 'placeholder': '留空为开放访客网络，或填 8~63 位密码' });
@@ -171,7 +184,7 @@ return view.extend({
 				if (isFormLocked())
 					return;
 				if (extraBssState.length >= 4) {
-					ui.addNotification(null, E('p', {}, '扩展多 SSID 槽位最多支持 4 个'), 'warning');
+					ui.addTimeLimitedNotification(null, E('p', {}, '扩展多 SSID 槽位最多支持 4 个'), 3500, 'warning');
 					return;
 				}
 				extraBssState.push({
@@ -244,7 +257,8 @@ return view.extend({
 				archSel, oemDirectChk, ssidInput, keyInput, showPwd, encSel, scInput,
 				ssid5gInput, key5gInput, showPwd5g, enc5gSel,
 				ssid5ghInput, key5ghInput, showPwd5gh, enc5ghSel,
-				hiddenChk, mloChk, guestEn, guestSsid, guestKey, guestDurSel, addBssBtn
+				hiddenChk, mloChk, wifi5CompatChk, iotEn, iotSsid, iotKey,
+				guestEn, guestSsid, guestKey, guestDurSel, addBssBtn
 			].forEach(function(el) {
 				if (lock)
 					el.setAttribute('disabled', 'disabled');
@@ -277,9 +291,13 @@ return view.extend({
 					ssid_5gh: ssid5ghInput.value,
 					key_5gh: key5ghInput.value,
 					encryption_5gh: enc5ghSel.value,
-					hidden: hiddenChk.checked,
+				hidden: hiddenChk.checked,
 					smart_connect: scInput.checked,
 					mlo_enable: mloChk.checked,
+					wifi5_compat: wifi5CompatChk.checked,
+					iot_enabled: iotEn.checked,
+					iot_ssid: iotSsid.value,
+					iot_key: iotKey.value,
 					guest_enabled: guestEn.checked,
 					guest_ssid: guestSsid.value,
 					guest_key: guestKey.value,
@@ -288,7 +306,7 @@ return view.extend({
 				}).then(function(r) {
 					saveBtn.removeAttribute('disabled');
 					if (r && r.ok === false)
-						ui.addNotification(null, E('p', {}, r.error), 'danger');
+						ui.addTimeLimitedNotification(null, E('p', {}, r.error), 4000, 'danger');
 					else
 						ui.addTimeLimitedNotification(null, E('p', {}, 'Wi-Fi 与组网设置已保存并同步下发至全网在线节点'), 3000, 'notice');
 				}).catch(function() {
@@ -362,6 +380,21 @@ return view.extend({
 							' 对支持 Wi-Fi 7 的本机射频 (ath12k / mt76) 及中兴原厂子路由 (0200fe) 同步开启 MLO'
 						])
 					]),
+					E('div', { 'class': 'zmesh-row' }, [
+						E('label', {}, 'Wi-Fi 5 旧终端兼容模式'),
+						E('label', { 'style': 'font-size:12.5px;color:var(--zmesh-muted);display:flex;align-items:center;gap:6px;' }, [
+							wifi5CompatChk,
+							' 面向老旧打印机、摄像头与旧款网卡关闭 802.11ax/be 扩展信标与 PMF 强制协商，并向中兴原厂子路由同步 0x46 兼容位'
+						])
+					]),
+					E('div', { 'class': 'zmesh-row' }, [
+						E('label', {}, '开启 2.4G 智能家居 IoT 专网'),
+						E('label', { 'style': 'font-size:12.5px;color:var(--zmesh-muted);display:flex;align-items:center;gap:6px;' }, [
+							iotEn,
+							' 独立 2.4G WPA2-PSK 广播，解决米家/涂鸦/ESP8266 等单频智能家居在双频合一或 WPA3 下配网失败'
+						])
+					]),
+					iotBox,
 					E('div', { 'class': 'zmesh-row' }, [ E('label', {}, '开启隔离访客 Wi-Fi'), guestEn ]),
 					guestBox
 				])

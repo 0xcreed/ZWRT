@@ -6,8 +6,8 @@ LUCI_DEPENDS:=+luci-base +rpcd-mod-ucode +zte-meshd
 LUCI_PKGARCH:=all
 
 PKG_NAME:=luci-app-zte-mesh
-PKG_VERSION:=2.2.0
-PKG_RELEASE:=4
+PKG_VERSION:=2.3.0
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-2.0-only
 
 include $(TOPDIR)/feeds/luci/luci.mk
