@@ -419,14 +419,15 @@ return view.extend({
 		var fac = st.factory || {};
 		var pond = st.pond || null;
 
-		var tone = api.stateTone(drv);
-		var headline = drv.present
-			? (drv.onu_state || _('Stopped'))
-			: _('Driver Unavailable');
+		var ponEnabled = uci.get('pon', 'main', 'enabled') === '1';
+		var txOn = api.flagOn(drv.tx_enabled);
+		var tone = (!ponEnabled && !txOn) ? 'muted' : api.stateTone(drv);
+		var headline = !drv.present
+			? _('Driver Unavailable')
+			: ((!ponEnabled && !txOn) ? _('PON Disabled') : (drv.onu_state || _('Stopped')));
 		var modeText = api.modeLabel(drv.mode || uci.get('pon', 'main', 'mode') || 'xgpon');
 		var srvReady = api.flagOn(drv.service_ready) || (pond && pond.backend_state === 'ready');
 		var rxLos = !drv.present || api.flagOn(drv.rx_los);
-		var txOn = api.flagOn(drv.tx_enabled);
 
 		var oltParts = pond
 			? [pond.olt_vendor_id, pond.olt_equipment_id, pond.olt_version].filter(function(x) { return !!x; })
@@ -454,8 +455,12 @@ return view.extend({
 						E('div', { 'class': 'zpon-hero-headline' }, headline),
 						E('div', { 'class': 'zpon-hero-meta' }, [
 							api.pill('info', modeText),
-							api.pill(srvReady ? 'ok' : 'warn', srvReady ? _('Datapath Ready') : _('Provisioning')),
-							api.pill(rxLos ? 'err' : 'ok', rxLos ? _('Optical LOS') : _('Signal Present')),
+							(!ponEnabled && !txOn)
+								? api.pill('muted', _('Master Switch OFF'))
+								: api.pill(srvReady ? 'ok' : 'warn', srvReady ? _('Datapath Ready') : _('Provisioning')),
+							(!ponEnabled && !txOn)
+								? ''
+								: api.pill(rxLos ? 'err' : 'ok', rxLos ? _('Optical LOS') : _('Signal Present')),
 							api.pill(txOn ? 'ok' : 'muted', txOn ? _('TX Laser ON') : _('TX Laser OFF')),
 							modelBadge ? api.pill('muted', modelBadge) : '',
 							(drv.sn || fac.sn) ? E('span', { 'class': 'zpon-mono' }, 'SN: ' + (drv.sn || fac.sn)) : ''

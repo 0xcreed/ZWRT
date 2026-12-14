@@ -2075,7 +2075,14 @@ static void apply_common_pon_opt(struct zte_uci_cfg *cfg, const char *key,
 				 const char *val, bool only_if_empty)
 {
 	if (!strcmp(key, "enabled")) {
-		cfg->enabled = strcmp(val, "0") != 0;
+		if (!only_if_empty || !cfg->enabled_set) {
+			cfg->enabled = (val[0] != '\0' &&
+					strcmp(val, "0") != 0 &&
+					strcasecmp(val, "false") != 0 &&
+					strcasecmp(val, "no") != 0 &&
+					strcasecmp(val, "off") != 0);
+			cfg->enabled_set = true;
+		}
 	} else if (!strcmp(key, "mode") && *val && (!only_if_empty || !cfg->mode_str[0])) {
 		snprintf(cfg->mode_str, sizeof(cfg->mode_str), "%s", val);
 		cfg->pon_mode = zte_mode_from_str(val);
@@ -2509,7 +2516,7 @@ int zte_load_uci_cfg(const char *pon_cfg_path, const char *legacy_zte_cfg_path,
 		return -EINVAL;
 	memset(out, 0, sizeof(*out));
 
-	out->enabled = true;
+	out->enabled = false;
 	out->pon_mode = ZTE_PON_MODE_XGPON;
 	out->omci_tx_mode = 5;
 	out->omci_ik_mode = ZTE_PON_IK_AFTER_NEXT_TX;
