@@ -1628,6 +1628,10 @@ static int net_i1905_action(struct ubus_context *ctx, struct ubus_object *obj,
 			rc = i1905_send_tplink_led(&g_i1905, dmac, true);
 		} else if (strcmp(cmd, "tp_light_off") == 0) {
 			rc = i1905_send_tplink_led(&g_i1905, dmac, false);
+		} else if (strcmp(cmd, "tp_txpower") == 0) {
+			uint8_t band = tb[IACT_BAND] ? (uint8_t)blobmsg_get_u32(tb[IACT_BAND]) : 0U;
+			uint8_t lv = tb[IACT_TXP] ? (uint8_t)blobmsg_get_u32(tb[IACT_TXP]) : 0U;
+			rc = i1905_send_tplink_txpower(&g_i1905, dmac, band, lv);
 		} else if (strcmp(cmd, "tp_reboot") == 0) {
 			rc = i1905_send_tplink_reboot(&g_i1905, dmac);
 		} else if (strcmp(cmd, "forget_peer") == 0) {

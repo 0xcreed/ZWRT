@@ -280,7 +280,7 @@ return view.extend({
 		blocks.push(E('div', { 'class': 'button-row', 'style': 'margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;' }, [
 			E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral zmesh-btn', 'click': ui.hideModal }, '关闭'),
 			node.is_fttr_onu ? E('a', { 'class': 'btn zmesh-btn', 'href': L.url('admin/network/zte-fttr') }, '前往 FTTR 全光组网详情') : '',
-			isTpStockRe ? E('span', { 'class': 'zmesh-pill muted', 'title': 'TP-Link 原厂易展子路由入网后固件默认禁用独立 Web 后台（返回 HTTP 403），由主路由统一管控' }, '原厂子路由后台已托管 (固件默认 403)') : '',
+			isTpStockRe ? E('span', { 'class': 'zmesh-pill muted', 'title': '该型号入网后原厂固件默认关闭独立 Web 页面，参数由主路由统一管理' }, '独立后台不可访问') : '',
 			nodeUrl ? E('a', { 'class': 'btn zmesh-btn', 'href': nodeUrl, 'target': '_blank', 'rel': 'noopener' }, '访问该节点后台 (' + node.ip + ')') : '',
 			delBtn
 		]));
@@ -304,8 +304,8 @@ return view.extend({
 			}
 			var isSub = (r && r.pair_mode === 'agent_onboard') || pref === 'agent';
 			var msg = isSub ?
-				'已作为【子路由】开启 120 秒待绑定窗口（本机 LAN DHCP 已静默）。请按住母路由 WPS 键 ≥2 秒（或在母路由网页点配对）。' :
-				'已开启 120 秒跨品牌并发配对窗口！无需进原厂后台改中继模式：请按下 TP-Link“易展”键、中兴/ZWRT“Mesh/WPS”键，或插网线接入 LAN 口（其余品牌自动走通用 L2 识别）。';
+				'已开启子节点配对窗口（120 秒）。请按下主路由的 WPS / Mesh 按键，或在主路由页面开启配对。' :
+				'已开启配对窗口（120 秒）：请按下子节点机身的易展、Mesh 或 WPS 按键，或直接用网线接入 LAN 口。';
 			ui.addTimeLimitedNotification(null, E('p', {}, msg), 4500, 'notice');
 			self.refresh(container);
 		}).catch(function() {
@@ -318,11 +318,11 @@ return view.extend({
 		if (d.pair_mode === 'agent_onboard') {
 			return E('div', { 'class': 'zmesh-banner zmesh-banner-ok' }, [
 				E('div', {}, [
-					E('strong', {}, '子路由零接触配网搜索中（剩余 '),
+					E('strong', {}, '正在搜索上级主路由（剩余 '),
 					E('strong', { 'id': 'zmesh-wps-rem', 'style': 'font-family:var(--zmesh-mono);' }, String(pairRem)),
 					E('strong', {}, ' 秒）'),
 					E('div', { 'style': 'margin-top:3px;opacity:0.9;' },
-						'正在二层 (0x893A) 搜索上级主路由：绑定成功后本机 192.168.1.1 将自动转为 DHCP 客户端并接入主网（若 60s 未联通自动安全回滚）。')
+						'正在搜索局域网内的主路由，配对完成后本机将自动切换为 DHCP 客户端接入主网（若 60 秒内未联通则自动恢复原配置）。')
 				]),
 				E('button', {
 					'type': 'button',
@@ -356,12 +356,12 @@ return view.extend({
 			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;' }, [
 				E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
 					E('strong', { 'style': 'font-size:14px;color:var(--zmesh-ok);' }, [
-						'跨品牌原厂免后台直连配对开启中（剩余 ',
+						'设备配对窗口已开启（剩余 ',
 						E('span', { 'id': 'zmesh-wps-rem', 'style': 'font-family:var(--zmesh-mono);' }, String(pairRem)),
 						' 秒）'
 					]),
-					api.pill('ok', 'WSC M1~M8 + 4-Addr WPS'),
-					api.pill('cyan', '通用 L2 识别就绪')
+					api.pill('ok', 'EasyMesh / WPS'),
+					api.pill('cyan', '邻居发现已就绪')
 				]),
 				E('button', {
 					'type': 'button',
@@ -369,29 +369,29 @@ return view.extend({
 					'click': function() {
 						api.meshAction({ cmd: 'stop_pair' }).then(function() { self.refresh(container); });
 					}
-				}, '提前关闭配对窗口')
+				}, '关闭配对窗口')
 			]),
 			E('div', { 'class': 'zmesh-stepper' }, [
-				E('div', { 'class': stepCls(1) }, '① 发现原厂子路由信标 / M1 请求'),
-				E('div', { 'class': stepCls(2) }, '② 加密下发前传 Wi-Fi 与四地址回程'),
-				E('div', { 'class': stepCls(3) }, '③ 子路由自动切入 AP/Agent 并上线')
+				E('div', { 'class': stepCls(1) }, '1. 发现待配对节点'),
+				E('div', { 'class': stepCls(2) }, '2. 下发无线与回程配置'),
+				E('div', { 'class': stepCls(3) }, '3. 子节点上线并同步拓扑')
 			]),
 			E('div', { 'class': 'zmesh-guide-grid' }, [
 				E('div', { 'class': 'zmesh-guide-item' }, [
-					E('strong', {}, 'TP-Link 普联原厂 (易展)'),
-					E('div', { 'class': 'zmesh-sub' }, '无需进后台改模式：直接短按子路由机身“易展”键，或恢复出厂后插网线接主路由 LAN 口。')
+					E('strong', {}, 'TP-Link 易展节点'),
+					E('div', { 'class': 'zmesh-sub' }, '短按机身“易展”按键，或重置设备后直接用网线接入主路由 LAN 口。')
 				]),
 				E('div', { 'class': 'zmesh-guide-item' }, [
-					E('strong', {}, '通用 L2 第三方路由（接口已预留）'),
-					E('div', { 'class': 'zmesh-sub' }, '通过 LLDP / ARP / FDB / OUI 自动识别小米、华为、华硕等路由；设为有线 AP / 中继后点“纳入拓扑”启用 NPU 漫游快转。')
+					E('strong', {}, '第三方有线 AP / 路由器'),
+					E('div', { 'class': 'zmesh-sub' }, '将设备设为有线 AP 模式并配置相同 Wi-Fi 名称与密码，随后在下方已发现列表中点击“纳入拓扑”。')
 				]),
 				E('div', { 'class': 'zmesh-guide-item' }, [
-					E('strong', {}, 'ZTE 中兴原厂子路由'),
-					E('div', { 'class': 'zmesh-sub' }, '通电后直接插网线接入 LAN 口，或按住机身 WPS / Mesh 键 ≥2 秒自动完成配网。')
+					E('strong', {}, '中兴 Mesh 节点'),
+					E('div', { 'class': 'zmesh-sub' }, '通电后用网线接入 LAN 口，或长按机身 Mesh / WPS 键约 2 秒进行配对。')
 				]),
 				E('div', { 'class': 'zmesh-guide-item' }, [
-					E('strong', {}, 'ZWRT 刷机子路由'),
-					E('div', { 'class': 'zmesh-sub' }, '支持 WAN/LAN 盲插网线自动选主切 DHCP 入网，或按住机身 WPS 键 ≥2 秒无线配网。')
+					E('strong', {}, 'ZWRT / OpenWrt 节点'),
+					E('div', { 'class': 'zmesh-sub' }, '用网线连接主路由 LAN 口自动接入，或按住机身 WPS 键约 2 秒完成无线配对。')
 				])
 			]),
 			recentLogs.length ? E('div', { 'class': 'zmesh-progress-log' },
@@ -650,14 +650,14 @@ return view.extend({
 			]) : '',
 
 			(caps.present && (!caps.mesh || !caps.sae)) ? E('div', { 'class': 'zmesh-banner zmesh-banner-warn' }, [
-				E('span', {}, '提示：当前 wpad 未包含完整 802.11s/SAE 组件，系统将自动使用有线 / FTTR / 4-Addr WDS / IEEE 1905.1 回程。')
+				E('span', {}, '提示：当前 wpad 未包含完整的 802.11s/SAE 支持，系统将优先使用有线、WDS 或 EasyMesh 回程。')
 			]) : '',
 
 			E('div', { 'class': 'zmesh-card' }, [
 				E('div', { 'class': 'zmesh-head' }, [
 					E('div', {}, [
-						E('h3', { 'class': 'zmesh-title' }, 'Wi-Fi Mesh 全屋组网总览'),
-						E('div', { 'class': 'zmesh-sub' }, '架构模式: ' + api.archLabel(d.arch_mode) + ' · 原厂子路由无需进后台改中继，按机身“易展 / Mesh / WPS”键或重置插线即可直连纳管')
+						E('h3', { 'class': 'zmesh-title' }, 'Mesh 网络概览'),
+						E('div', { 'class': 'zmesh-sub' }, '组网模式：' + api.archLabel(d.arch_mode) + ' · 支持有线/无线回程及兼容节点按键配对')
 					]),
 					(!isAgent && !isUncfg) ? E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;' }, [
 						hasAnyLedCap ? E('button', {
@@ -666,31 +666,31 @@ return view.extend({
 							'click': function() {
 								var turnOff = (d.led_enabled !== false);
 								api.meshAction({ cmd: turnOff ? 'all_leds_off' : 'all_leds_on' }).then(function() {
-									ui.addTimeLimitedNotification(null, E('p', {}, turnOff ? '已向全网支持灯光管控节点（含易展/中兴原厂/ZWRT）下发夜间关灯' : '已恢复开启全网节点机身指示灯'), 3000, 'notice');
+									ui.addTimeLimitedNotification(null, E('p', {}, turnOff ? '已关闭支持控制的节点指示灯' : '已开启节点指示灯'), 3000, 'notice');
 									self.refresh(container);
 								});
 							}
-						}, (d.led_enabled === false) ? '全网开灯' : '全网夜间关灯') : '',
+						}, (d.led_enabled === false) ? '全部开灯' : '全部关灯') : '',
 						E('button', {
 							'type': 'button',
 							'class': 'zmesh-btn',
 							'click': function() {
 								api.meshAction({ cmd: 'sync_all' }).then(function() {
-									ui.addTimeLimitedNotification(null, E('p', {}, '已触发全网 ZWRT 节点与已注册 1905/易展原厂子路由 (0x000A) 热同步'), 3000, 'notice');
+									ui.addTimeLimitedNotification(null, E('p', {}, '已向在线子节点下发配置同步'), 3000, 'notice');
 								});
 							}
-						}, '一键全网同步'),
+						}, '同步配置'),
 						E('button', {
 							'type': 'button',
 							'class': 'zmesh-btn zmesh-btn-primary',
 							'click': function() { self.triggerWpsPair(container, 'controller'); }
-						}, '开启多品牌配对 (120s)')
+						}, '开启配对 (120s)')
 					]) : ''
 				]),
 				E('div', { 'class': 'zmesh-stats' }, [
 					E('div', { 'class': 'zmesh-stat' }, [
-						E('div', { 'class': 'zmesh-stat-k' }, '运行状态 / 节点角色'),
-						E('div', { 'class': 'zmesh-stat-v' }, (d.enabled ? '运行中' : '待机') + ' · ' + api.roleLabel(d.role))
+						E('div', { 'class': 'zmesh-stat-k' }, '状态 / 角色'),
+						E('div', { 'class': 'zmesh-stat-v' }, (d.enabled ? '运行中' : '未启用') + ' · ' + api.roleLabel(d.role))
 					]),
 					E('div', { 'class': 'zmesh-stat' }, [
 						E('div', { 'class': 'zmesh-stat-k' }, '主 Wi-Fi (SSID)'),
@@ -700,21 +700,21 @@ return view.extend({
 							((d.ssid || '-') + (d.mlo_enable ? ' · MLO' : '') + (d.iot_enabled ? ' + IoT' : '')))
 					]),
 					E('div', { 'class': 'zmesh-stat' }, [
-						E('div', { 'class': 'zmesh-stat-k' }, '在线节点 (含易展/FTTR/通用L2)'),
+						E('div', { 'class': 'zmesh-stat-k' }, '在线节点'),
 						E('div', { 'class': 'zmesh-stat-v' }, String(d.online_nodes || 1) + ' 台')
 					]),
 					E('div', { 'class': 'zmesh-stat' }, [
-						E('div', { 'class': 'zmesh-stat-k' }, '全网关联终端 (5G / 2.4G / 有线)'),
+						E('div', { 'class': 'zmesh-stat-k' }, '在线终端'),
 						E('div', { 'class': 'zmesh-stat-v' }, String(d.total_clients || 0) + ' 台'),
 						(d.total_clients > 0) ? E('div', { 'class': 'zmesh-sub', 'style': 'font-size:11.5px;margin-top:2px;' },
 							'5G/MLO ' + sum5gMlo + ' · 2.4G ' + sum2g + ' · 有线 ' + sumWired) : ''
 					]),
 					(fttr && fttr.hw_ready) ? E('div', { 'class': 'zmesh-stat' }, [
-						E('div', { 'class': 'zmesh-stat-k' }, 'FTTR 主光口 (OLT TX)'),
+						E('div', { 'class': 'zmesh-stat-k' }, 'FTTR 光口'),
 						E('div', { 'class': 'zmesh-stat-v' },
 							fttr.laser_on ?
-								((fttr.olt_tx_dbm !== null && fttr.olt_tx_dbm !== undefined ? Number(fttr.olt_tx_dbm).toFixed(1) + ' dBm' : '发光正常') + ' · ' + (fttr.online_count || 0) + ' ONU') :
-								'激光器已关')
+								((fttr.olt_tx_dbm !== null && fttr.olt_tx_dbm !== undefined ? Number(fttr.olt_tx_dbm).toFixed(1) + ' dBm' : '正常') + ' · ' + (fttr.online_count || 0) + ' ONU') :
+								'已关闭')
 					]) : ''
 				])
 			]),
@@ -722,13 +722,13 @@ return view.extend({
 			E('div', { 'class': 'zmesh-card' }, [
 				E('div', { 'class': 'zmesh-head' }, [
 					E('div', {}, [
-						E('h3', { 'class': 'zmesh-title' }, '实时光电一体多品牌 Mesh 拓扑图'),
-						E('div', { 'class': 'zmesh-sub' }, '自动识别有线 1G/2.5G/10G、FTTR 光回程与 4-Addr WDS 无线回程信号，与首页 OUI 图标实时联动；点击任意节点查看网口、机身灯与终端详情')
+						E('h3', { 'class': 'zmesh-title' }, '网络拓扑'),
+						E('div', { 'class': 'zmesh-sub' }, '展示各节点连接方式与链路速率，点击任意节点可查看网口状态、指示灯与已连接终端')
 					]),
 					E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap;' }, [
-						d.l2_ready ? api.pill('accent', 'IEEE 1905.1 (0x893A) 就绪') : '',
-						d.lldp_ready ? api.pill('cyan', 'LLDP (0x88CC) 邻居发现') : '',
-						d.woe_offload ? api.pill('ok', '0-CPU WOE + NPU 漫游快刷') : api.pill('warn', '软件转发')
+						d.l2_ready ? api.pill('accent', 'IEEE 1905.1 已就绪') : '',
+						d.lldp_ready ? api.pill('cyan', 'LLDP 邻居发现') : '',
+						d.woe_offload ? api.pill('ok', '硬件加速已启用') : api.pill('warn', '软件转发')
 					])
 				]),
 				E('div', { 'class': 'zmesh-topo-wrap' }, [
@@ -741,24 +741,24 @@ return view.extend({
 			neighbors.length ? E('div', { 'class': 'zmesh-card' }, [
 				E('div', { 'class': 'zmesh-head' }, [
 					E('div', {}, [
-						E('h3', { 'class': 'zmesh-title' }, '局域网已发现待纳管原厂路由器 / 普通有线 AP'),
-						E('div', { 'class': 'zmesh-sub' }, '未配对的有线中继/普通 AP 仅列于此，不干扰 Mesh 拓扑；支持易展/Mesh 的设备可开启配对后按机身键直连以获取无线终端与漫游管理，或点右侧“纳入拓扑”作通用 L2 节点展示')
+						E('h3', { 'class': 'zmesh-title' }, '已发现的未配对设备'),
+						E('div', { 'class': 'zmesh-sub' }, '局域网内检测到但尚未加入 Mesh 的路由器或有线 AP；兼容设备可按键配对接入，或点击“纳入拓扑”作为有线 AP 展示')
 					])
 				]),
 				E('div', { 'class': 'zmesh-table-wrap' }, [
 					E('table', { 'class': 'zmesh-table' }, [
 						E('thead', {}, E('tr', {}, [
-							E('th', {}, '品牌 / 厂商 OUI'),
-							E('th', {}, '发现协议 / 端口'),
+							E('th', {}, '厂商'),
+							E('th', {}, '发现方式 / 端口'),
 							E('th', {}, '设备型号'),
 							E('th', {}, 'MAC 地址'),
 							E('th', {}, '管理 IP'),
 							E('th', {}, '操作')
 						])),
 						E('tbody', {}, neighbors.map(function(nb) {
-							var pLabel = (nb.proto === 'lldp') ? 'LLDP 0x88CC' :
-								     (nb.proto === 'rogue-lan' ? 'LAN 口误插冲突' :
-								     ((nb.proto === 'l2-generic' || nb.proto === 'wired-dhcp') ? '通用 L2 识别' : 'IEEE 1905.1'));
+							var pLabel = (nb.proto === 'lldp') ? 'LLDP' :
+								     (nb.proto === 'rogue-lan' ? 'LAN 口接线冲突' :
+								     ((nb.proto === 'l2-generic' || nb.proto === 'wired-dhcp') ? '有线发现' : 'IEEE 1905.1'));
 							var pTone = (nb.proto === 'rogue-lan') ? 'err' :
 								    ((nb.proto === 'lldp' || nb.proto === 'l2-generic') ? 'cyan' : 'accent');
 							var portInfo = (nb.rx_ifname && nb.rx_ifname !== 'br-lan') ? (' · ' + nb.rx_ifname) : '';
