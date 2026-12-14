@@ -144,6 +144,29 @@ has_pon_hardware() {
 	find_pon_netdev >/dev/null 2>&1
 }
 
+# Unified PON optical master switch (pon.main.enabled).
+# Default OFF: missing, empty, or 0 values keep optical TX dark across reboots.
+pon_master_enabled() {
+	local enabled=""
+
+	enabled="$(uci -q get pon.main.enabled 2>/dev/null || true)"
+	case "$enabled" in
+		1|true|yes|on|enabled) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+pon_optical_quiesce() {
+	local pon_dev="$1"
+
+	if [ -n "$pon_dev" ] && [ -d "/sys/class/net/$pon_dev" ]; then
+		ip link set dev "$pon_dev" down >/dev/null 2>&1 || true
+	fi
+	if [ -c /dev/zte-pon ] && [ -x /usr/sbin/zte-ponctl ]; then
+		/usr/sbin/zte-ponctl stop >/dev/null 2>&1 || true
+	fi
+}
+
 migrate_pon_mac_to_network() {
 	local pon_dev="$1" raw_mac="$2" hex="" norm_mac="" sec pon_sec="" pon_cur="" new_sec
 
@@ -462,28 +485,48 @@ driver_pon_mode_ready() {
 	[ "$drv_init" = "1" ] && [ "$drv_id" = "$want_id" ]
 }
 
+driver_pon_initialized() {
+	local raw="" drv_init=""
+
+	[ -c /dev/zte-pon ] && [ -x /usr/sbin/zte-ponctl ] || return 1
+	raw="$(/usr/sbin/zte-ponctl status --json 2>/dev/null || true)"
+	[ -n "$raw" ] || return 1
+	drv_init="$(printf '%s\n' "$raw" | sed -n 's/.*"driver":{[^}]*"initialized":"\([01]\)".*/\1/p' | head -n 1)"
+	[ "$drv_init" = "1" ]
+}
+
 sync_npu_pon_initial_mode() {
 	local mod_file="/etc/modules.d/32-zte-npu-pon"
-	local cur_mode mode_id want_line cur_line
+	local en="${1:-}" cur_mode mode_id want_line cur_line mode_arg=""
 
 	[ -f "$mod_file" ] || return 0
-	# On dual-BoB boards, 32-zte-npu-pon loads in kmodloader before 59-i2c-gpio
-	# and before MTD BoB calibration; always keep early module probe at default
-	# npu-pon and let S45zte-pond switch modes safely after userspace bring-up.
-	if has_dual_bob_optics; then
-		want_line="npu-pon"
+	if [ -z "$en" ]; then
+		if pon_master_enabled; then
+			en="1"
+		else
+			en="0"
+		fi
+	fi
+	cur_line="$(head -n 1 "$mod_file" 2>/dev/null || true)"
+	if [ "$en" != "1" ]; then
+		mode_arg="$(printf '%s\n' "$cur_line" | sed -n 's/.*[[:space:]]\(initial_mode=[0-9][0-9]*\).*/\1/p')"
+		want_line="npu-pon${mode_arg:+ $mode_arg} disable_tx=1"
+	elif has_dual_bob_optics; then
+		# On dual-BoB boards, 32-zte-npu-pon loads in kmodloader before 59-i2c-gpio
+		# and before MTD BoB calibration; always keep early module probe at default
+		# xgpon and let S45zte-pond switch modes safely after userspace bring-up.
+		want_line="npu-pon disable_tx=0"
 	else
 		cur_mode="$(clamp_supported_pon_mode "$(uci -q get pon.main.mode || echo xgpon)")"
 		mode_id="$(pon_mode_to_id "$cur_mode")"
 		if [ "$mode_id" = "7" ]; then
-			want_line="npu-pon"
+			want_line="npu-pon disable_tx=0"
 		elif driver_pon_mode_ready "$mode_id"; then
-			want_line="npu-pon initial_mode=$mode_id"
+			want_line="npu-pon initial_mode=$mode_id disable_tx=0"
 		else
-			return 0
+			want_line="npu-pon disable_tx=0"
 		fi
 	fi
-	cur_line="$(head -n 1 "$mod_file" 2>/dev/null || true)"
 	if [ "$cur_line" != "$want_line" ]; then
 		printf '%s\n' "$want_line" > "${mod_file}.tmp" 2>/dev/null && \
 			mv -f "${mod_file}.tmp" "$mod_file" 2>/dev/null || \
@@ -613,10 +656,12 @@ orchestrate_pon_bringup() {
 		sanitize_pon_uci_mode
 		ensure_bosa_calibration
 
+		local was_uninit=0
+		driver_pon_initialized || was_uninit=1
 		drv_id="$(driver_pon_mode_id || true)"
 		want_id="$(pon_mode_to_id "$(uci -q get pon.main.mode || echo xgpon)")"
-		if [ -n "$drv_id" ] && [ "$drv_id" != "$want_id" ]; then
-			prepare_pon_mode_switch "$pon_dev"
+		if [ "$was_uninit" = "1" ] || { [ -n "$drv_id" ] && [ "$drv_id" != "$want_id" ]; }; then
+			[ "$was_uninit" = "0" ] && prepare_pon_mode_switch "$pon_dev"
 			if [ -x /usr/sbin/zte-ponctl ]; then
 				/usr/sbin/zte-ponctl apply >/dev/null 2>&1 || true
 			fi
@@ -633,28 +678,29 @@ orchestrate_pon_bringup() {
 }
 
 start_service() {
-	local enabled pon_dev
+	local pon_dev
 
 	# Pure-Ethernet routers without PON DT node skip silently
 	has_pon_hardware || return 0
 
 	migrate_legacy_pon_uci
 
-	if [ ! -c /dev/zte-pon ]; then
-		modprobe npu-pon >/dev/null 2>&1 || true
-	fi
-
-	pon_dev="$(find_pon_netdev 2>/dev/null || echo pon)"
-	enabled="$(uci -q get pon.main.enabled || echo 1)"
-	if [ "$enabled" = "0" ]; then
-		[ -d "/sys/class/net/$pon_dev" ] && ip link set dev "$pon_dev" down >/dev/null 2>&1 || true
-		[ -x /usr/sbin/zte-ponctl ] && /usr/sbin/zte-ponctl stop >/dev/null 2>&1 || true
+	# Check unified master switch BEFORE probing npu-pon or starting daemon
+	if ! pon_master_enabled; then
+		sync_npu_pon_initial_mode 0
+		pon_optical_quiesce "$(find_pon_netdev 2>/dev/null || echo pon)"
 		return 0
 	fi
 
+	if [ ! -c /dev/zte-pon ]; then
+		modprobe npu-pon disable_tx=0 >/dev/null 2>&1 || true
+	fi
+
+	pon_dev="$(find_pon_netdev 2>/dev/null || echo pon)"
+
 	orchestrate_pon_bringup "$pon_dev" 0 || return 0
 
-	sync_npu_pon_initial_mode
+	sync_npu_pon_initial_mode 1
 
 	mkdir -p /var/run
 	procd_open_instance
@@ -665,32 +711,34 @@ start_service() {
 }
 
 stop_service() {
-	local enabled pon_dev
+	local pon_dev
 
 	has_pon_hardware || return 0
-	enabled="$(uci -q get pon.main.enabled || echo 1)"
-	if [ "$enabled" = "0" ]; then
+	if ! pon_master_enabled; then
+		sync_npu_pon_initial_mode 0
 		pon_dev="$(find_pon_netdev 2>/dev/null || echo pon)"
-		[ -d "/sys/class/net/$pon_dev" ] && ip link set dev "$pon_dev" down >/dev/null 2>&1 || true
-		[ -x /usr/sbin/zte-ponctl ] && /usr/sbin/zte-ponctl stop >/dev/null 2>&1 || true
+		pon_optical_quiesce "$pon_dev"
 	fi
 }
 
 reload_service() {
-	local enabled pon_dev
+	local pon_dev
 
 	has_pon_hardware || return 0
 	migrate_legacy_pon_uci
 	pon_dev="$(find_pon_netdev 2>/dev/null || echo pon)"
-	enabled="$(uci -q get pon.main.enabled || echo 1)"
-	if [ "$enabled" = "0" ]; then
+	if ! pon_master_enabled; then
 		stop
-		[ -d "/sys/class/net/$pon_dev" ] && ip link set dev "$pon_dev" down >/dev/null 2>&1 || true
-		[ -x /usr/sbin/zte-ponctl ] && /usr/sbin/zte-ponctl stop >/dev/null 2>&1 || true
+		sync_npu_pon_initial_mode 0
+		pon_optical_quiesce "$pon_dev"
 		return 0
 	fi
+	if [ ! -c /dev/zte-pon ]; then
+		modprobe npu-pon disable_tx=0 >/dev/null 2>&1 || true
+		pon_dev="$(find_pon_netdev 2>/dev/null || echo pon)"
+	fi
 	orchestrate_pon_bringup "$pon_dev" 1 || return 0
-	sync_npu_pon_initial_mode
+	sync_npu_pon_initial_mode 1
 	if pgrep -f '/usr/sbin/zte-pond' >/dev/null 2>&1; then
 		procd_send_signal zte-pond '*' HUP 2>/dev/null || restart
 	else

@@ -165,10 +165,24 @@ has_pon_hardware() {
 	find_pon_netdev >/dev/null 2>&1
 }
 
+pon_master_enabled() {
+	local enabled=""
+
+	enabled="$(uci -q get pon.main.enabled 2>/dev/null || true)"
+	case "$enabled" in
+		1|true|yes|on|enabled) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 wait_for_driver() {
 	local tries=25
 	if [ ! -c /dev/zte-pon ]; then
-		modprobe npu-pon >/dev/null 2>&1 || true
+		if pon_master_enabled; then
+			modprobe npu-pon disable_tx=0 >/dev/null 2>&1 || true
+		else
+			modprobe npu-pon disable_tx=1 >/dev/null 2>&1 || true
+		fi
 	fi
 	while [ "$tries" -gt 0 ]; do
 		[ -c /dev/zte-pon ] && return 0
@@ -584,20 +598,42 @@ driver_pon_mode_ready() {
 	[ "$drv_init" = "1" ] && [ "$drv_id" = "$want_id" ]
 }
 
+driver_pon_initialized() {
+	local raw="" drv_init=""
+
+	[ -c /dev/zte-pon ] && [ -x /usr/sbin/zte-ponctl ] || return 1
+	raw="$(/usr/sbin/zte-ponctl status --json 2>/dev/null || true)"
+	[ -n "$raw" ] || return 1
+	drv_init="$(printf '%s\n' "$raw" | sed -n 's/.*"driver":{[^}]*"initialized":"\([01]\)".*/\1/p' | head -n 1)"
+	[ "$drv_init" = "1" ]
+}
+
 sync_npu_pon_initial_mode() {
 	local mod_file="/etc/modules.d/32-zte-npu-pon"
-	local mode_id want_line cur_line force_safe="${2:-0}"
+	local mode_id want_line cur_line force_safe="${2:-0}" en="${3:-}" mode_arg=""
 
 	[ -f "$mod_file" ] || return 0
-	mode_id="$(pon_mode_to_id "${1:-xgpon}")"
-	if [ "$force_safe" = "1" ] || has_dual_bob_optics || [ "$mode_id" = "7" ]; then
-		want_line="npu-pon"
-	elif driver_pon_mode_ready "$mode_id"; then
-		want_line="npu-pon initial_mode=$mode_id"
-	else
-		return 0
+	if [ -z "$en" ]; then
+		if pon_master_enabled; then
+			en="1"
+		else
+			en="0"
+		fi
 	fi
 	cur_line="$(head -n 1 "$mod_file" 2>/dev/null || true)"
+	if [ "$en" != "1" ]; then
+		mode_arg="$(printf '%s\n' "$cur_line" | sed -n 's/.*[[:space:]]\(initial_mode=[0-9][0-9]*\).*/\1/p')"
+		want_line="npu-pon${mode_arg:+ $mode_arg} disable_tx=1"
+	else
+		mode_id="$(pon_mode_to_id "${1:-xgpon}")"
+		if [ "$force_safe" = "1" ] || has_dual_bob_optics || [ "$mode_id" = "7" ]; then
+			want_line="npu-pon disable_tx=0"
+		elif driver_pon_mode_ready "$mode_id"; then
+			want_line="npu-pon initial_mode=$mode_id disable_tx=0"
+		else
+			want_line="npu-pon disable_tx=0"
+		fi
+	fi
 	if [ "$cur_line" != "$want_line" ]; then
 		( printf '%s\n' "$want_line" > "${mod_file}.tmp" && \
 			mv -f "${mod_file}.tmp" "$mod_file" ) 2>/dev/null || \
@@ -743,10 +779,10 @@ ensure_mgr_bosa_calibration() {
 }
 
 apply_pon() {
-	local action="$1" force_reinit="$2" enabled auto_cal pon_dev=""
+	local action="$1" force_reinit="$2" auto_cal pon_dev=""
 	local old_mac="" new_mac="" net_migrated=0
 	local raw_mode="" want_mode="" drv_mode="" mode_switch=0
-	local dual_bob=0 defer_tx=0
+	local dual_bob=0 defer_tx=0 was_uninit=0
 
 	has_pon_hardware || return 0
 	acquire_mgr_lock
@@ -757,21 +793,22 @@ apply_pon() {
 		/usr/sbin/zte-ponctl factory >/dev/null 2>&1 || true
 	fi
 
-	enabled="$(uci -q get pon.main.enabled || echo 1)"
 	auto_cal="$(uci -q get pon.main.auto_calibrate || echo 1)"
 	pon_dev="$(find_pon_netdev 2>/dev/null || true)"
 	if [ -n "$pon_dev" ] && migrate_legacy_pon_mac "$pon_dev"; then
 		net_migrated=1
 	fi
 
-	if [ "$enabled" = "0" ]; then
+	if ! pon_master_enabled; then
 		[ -x /etc/init.d/zte-pond ] && /etc/init.d/zte-pond stop 2>/dev/null || true
 		[ -n "$pon_dev" ] && ip link set dev "$pon_dev" down 2>/dev/null || true
 		[ -c /dev/zte-pon ] && /usr/sbin/zte-ponctl stop 2>/dev/null || true
+		sync_npu_pon_initial_mode "" 0 0
 		return 0
 	fi
 
 	wait_for_driver || fail "/dev/zte-pon is not available"
+	driver_pon_initialized || was_uninit=1
 	pon_dev="$(find_pon_netdev 2>/dev/null || true)"
 	if [ -n "$pon_dev" ] && migrate_legacy_pon_mac "$pon_dev"; then
 		net_migrated=1
@@ -814,7 +851,7 @@ apply_pon() {
 		mode_switch=1
 		# Reset early boot module config to safe default BEFORE attempting a
 		# mode switch so an interrupted/failed switch can never brick kmodloader.
-		sync_npu_pon_initial_mode "xgpon" 1
+		sync_npu_pon_initial_mode "xgpon" 1 1
 		sync 2>/dev/null || true
 		[ -x /etc/init.d/zte-pond ] && /etc/init.d/zte-pond stop 2>/dev/null || true
 		if [ -n "$pon_dev" ]; then
@@ -843,7 +880,7 @@ apply_pon() {
 	fi
 
 	if [ "$dual_bob" -eq 0 ]; then
-		if [ "$defer_tx" -eq 1 ] || [ "$mode_switch" -eq 1 ] || [ "$force_reinit" = "1" ]; then
+		if [ "$defer_tx" -eq 1 ] || [ "$mode_switch" -eq 1 ] || [ "$force_reinit" = "1" ] || [ "$was_uninit" -eq 1 ]; then
 			run_live_bosa_calibration "$auto_cal"
 			if [ "$CALIB_NEWLY_APPLIED" = "1" ]; then
 				/usr/sbin/zte-ponctl reregister >/dev/null 2>&1 || true
@@ -852,7 +889,7 @@ apply_pon() {
 	fi
 
 	[ -n "$pon_dev" ] && bring_pon_dev_and_subdevs_up "$pon_dev"
-	sync_npu_pon_initial_mode "$want_mode" 0
+	sync_npu_pon_initial_mode "$want_mode" 0 1
 
 	if [ -n "$pon_dev" ] && [ -r "/sys/class/net/$pon_dev/address" ]; then
 		new_mac="$(cat "/sys/class/net/$pon_dev/address" 2>/dev/null || true)"
@@ -3271,6 +3308,9 @@ case "$cmd" in
 		;;
 	register)
 		acquire_mgr_lock
+		if ! pon_master_enabled; then
+			fail "PON optical master switch is disabled; enable it before re-registering"
+		fi
 		wait_for_driver || fail "/dev/zte-pon is not ready"
 		/usr/sbin/zte-ponctl apply
 		/usr/sbin/zte-ponctl reregister
@@ -3282,7 +3322,7 @@ case "$cmd" in
 		acquire_mgr_lock
 		wait_for_driver || fail "/dev/zte-pon is not ready"
 		/usr/sbin/zte-ponctl recalibrate >/dev/null
-		if [ "$(uci -q get pon.main.enabled || echo 1)" != "0" ]; then
+		if pon_master_enabled; then
 			/usr/sbin/zte-ponctl apply >/dev/null 2>&1 || true
 			/usr/sbin/zte-ponctl reregister >/dev/null 2>&1 || true
 		fi

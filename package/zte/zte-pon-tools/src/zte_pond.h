@@ -268,6 +268,7 @@ enum zte_enh_psk_src {
 /* Unified UCI configuration (/etc/config/pon + legacy fallback) */
 struct zte_uci_cfg {
 	bool enabled;
+	bool enabled_set;
 	uint8_t pon_mode;
 	char mode_str[24];
 	char netdev[16];
