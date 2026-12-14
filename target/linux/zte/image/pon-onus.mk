@@ -33,7 +33,7 @@ ZTE_ONU_COMMON_PACKAGES := \
 	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap luci-theme-design \
 	luci-proto-ipv6 luci-proto-ppp ppp ppp-mod-pppoe \
 	odhcp6c odhcpd-ipv6only \
-	dropbear uhttpd uhttpd-mod-ubus openssh-sftp-server \
+	dropbear uhttpd uhttpd-mod-ubus uhttpd-mod-ucode openssh-sftp-server \
 	mtd ubi-utils nand-utils
 
 # Pure shared PON ONU base (SoC NPU/SQM/PON packages + FIT kernel/initramfs).

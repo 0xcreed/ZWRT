@@ -1078,15 +1078,14 @@ detect_dsa_reserved_vids() {
 		fi
 	done
 	set +f
-	for p in /proc/device-tree/*/compatible /proc/device-tree/*/*/compatible /proc/device-tree/*/*/*/compatible \
-	         /sys/firmware/devicetree/base/*/compatible /sys/firmware/devicetree/base/*/*/compatible /sys/firmware/devicetree/base/*/*/*/compatible; do
+	if grep -qs 'zte,zx279133-rtl8372n' \
+	        /sys/firmware/devicetree/base/*/compatible \
+	        /sys/firmware/devicetree/base/*/*/compatible \
+	        /sys/firmware/devicetree/base/*/*/*/compatible 2>/dev/null; then
 		set -f
-		[ -f "$p" ] || continue
-		if grep -qs 'zte,zx279133-rtl8372n' "$p" 2>/dev/null; then
-			printf '59 60 61 62\n'
-			return 0
-		fi
-	done
+		printf '59 60 61 62\n'
+		return 0
+	fi
 	set -f
 	return 0
 }
