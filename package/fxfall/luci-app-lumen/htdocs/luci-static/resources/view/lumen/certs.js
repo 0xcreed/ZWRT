@@ -19,14 +19,16 @@ function openManualCertModal(certId, onSaved) {
 		'placeholder': _('粘贴对应私钥 PEM...')
 	});
 
+	var errEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;margin-bottom:10px;' });
+
 	ui.showModal(_('导入 PEM 证书 — ') + certId, [
+		errEl,
 		E('div', { 'style': 'margin-bottom:8px;' }, [ E('label', { 'style': 'font-weight:600;' }, _('证书链 (Fullchain PEM)')), certTa ]),
 		E('div', { 'style': 'margin-bottom:12px;' }, [ E('label', { 'style': 'font-weight:600;' }, _('私钥 (Private Key PEM)')), keyTa ]),
-		E('div', { 'class': 'right' }, [
+		E('div', { 'class': 'button-row' }, [
 			E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-neutral',
-				'style': 'margin-right:8px;',
 				'click': ui.hideModal
 			}, _('取消')),
 			E('button', {
@@ -36,12 +38,14 @@ function openManualCertModal(certId, onSaved) {
 					var cval = (certTa.value || '').trim();
 					var kval = (keyTa.value || '').trim();
 					if (!cval || !kval) {
-						ui.addNotification(null, E('p', _('证书链与私钥均不能为空。')), 'warning');
+						errEl.textContent = _('证书链与私钥均不能为空。');
+						errEl.style.display = '';
 						return;
 					}
+					errEl.style.display = 'none';
 					ui.showModal(_('校验并导入证书'), [
 						E('p', { 'class': 'spinning' }, _('正在校验公私钥匹配性并热加载...'))
-					]);
+					], 'cbi-modal');
 					uci.save().then(function() { return uci.apply(); }).catch(function() {}).then(function() {
 						ui.changes.setIndicator(0);
 						return api.saveManualCert(certId, cval, kval);
@@ -61,7 +65,7 @@ function openManualCertModal(certId, onSaved) {
 				}
 			}, _('保存并启用'))
 		])
-	]);
+	], 'cbi-modal');
 }
 
 function allocCertSectionId() {
@@ -109,7 +113,7 @@ return view.extend({
 					'click': function() {
 						ui.showModal(_('证书续签巡检'), [
 							E('p', { 'class': 'spinning' }, _('正在按续签周期策略检查 ACME 证书有效期...'))
-						]);
+						], 'cbi-modal');
 						api.action('acme_renew_all', '').then(function(r) {
 							ui.hideModal();
 							var checked = (r && r.checked) || 0;
@@ -260,10 +264,9 @@ return view.extend({
 		o.depends('mode', 'acme');
 
 		o = s.taboption('dns', form.DummyValue, '_copy_from_ddns', _('复用已有凭据'));
-		o.rawhtml = true;
 		o.modalonly = true;
 		o.depends({ mode: 'acme', challenge: 'dns01' });
-		o.cfgvalue = function(section_id) {
+		o.renderWidget = function(section_id) {
 			var ddnsSecs = (uci.sections('lumen', 'ddns') || []).filter(function(ds) {
 				return ds.provider && ds.provider !== 'callback';
 			});

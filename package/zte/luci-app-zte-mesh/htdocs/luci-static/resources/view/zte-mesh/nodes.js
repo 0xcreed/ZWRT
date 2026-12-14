@@ -80,9 +80,12 @@ return view.extend({
 			]);
 		});
 
+		var errEl = E('div', { 'class': 'alert-message danger', 'style': 'display:none;margin-bottom:10px;' });
 		var saveModalBtn = E('button', {
-			'class': 'zmesh-btn zmesh-btn-primary',
+			'type': 'button',
+			'class': 'btn zmesh-btn zmesh-btn-primary',
 			'click': function() {
+				errEl.style.display = 'none';
 				var payload = {
 					node_id: node.node_id,
 					alias: aliasIn.value,
@@ -102,14 +105,17 @@ return view.extend({
 				api.saveNodeOverride(payload).then(function(res) {
 					saveModalBtn.removeAttribute('disabled');
 					if (res && res.ok === false) {
-						ui.addNotification(null, E('p', {}, res.error), 'danger');
+						errEl.textContent = res.error || '保存节点配置失败';
+						errEl.style.display = '';
 						return;
 					}
 					ui.hideModal();
-					ui.addNotification(null, E('p', {}, aliasOnly ? '节点房间别名已保存' : '节点配置已保存并同步生效'), 'info');
+					ui.addTimeLimitedNotification(null, E('p', {}, aliasOnly ? '节点房间别名已保存' : '节点配置已保存并同步生效'), 3000, 'notice');
 					self.reloadView(container);
-				}).catch(function() {
+				}).catch(function(err) {
 					saveModalBtn.removeAttribute('disabled');
+					errEl.textContent = (err && err.message) ? err.message : '保存节点配置失败';
+					errEl.style.display = '';
 				});
 			}
 		}, aliasOnly ? '保存别名' : '保存并下发');
@@ -119,6 +125,7 @@ return view.extend({
 
 		ui.showModal(modalTitle + (node.alias || node.hostname || node.node_id), [
 			E('div', { 'class': 'zmesh-modal' }, [
+				errEl,
 				E('div', { 'class': 'zmesh-form' }, [
 					E('div', { 'class': 'zmesh-row' }, [
 						E('label', {}, node.is_fttr_onu ? '房间位置别名 (同步至 FTTR)' : '节点房间/位置别名'),
@@ -132,27 +139,28 @@ return view.extend({
 				isExtAp ? E('div', { 'class': 'zmesh-sub', 'style': 'margin-top:8px;' },
 					'提示：该设备通过通用 L2 识别纳管（第三方私有 Mesh 协议插件接口已预留），请在设备原厂后台设置与主路由相同的 Wi-Fi 名称与密码，本机将自动提供全网拓扑关联与 NPU 0x0b 漫游快转。') : '',
 				E('div', {}, radioBlocks),
-				E('div', { 'style': 'display:flex;gap:8px;justify-content:flex-end;margin-top:16px;' }, [
-					E('button', { 'class': 'zmesh-btn', 'click': ui.hideModal }, '取消'),
+				E('div', { 'class': 'button-row', 'style': 'display:flex;gap:8px;justify-content:flex-end;margin-top:16px;' }, [
+					E('button', { 'type': 'button', 'class': 'btn zmesh-btn', 'click': ui.hideModal }, '取消'),
 					saveModalBtn
 				])
 			])
-		]);
+		], 'cbi-modal');
 	},
 
 	sendNodeCmd: function(node, cmd, label, container) {
 		var self = this;
-		api.meshAction({
+		return api.meshAction({
 			cmd: cmd,
 			node_id: node.node_id,
 			onu_id: (node.fttr_onu_id !== undefined) ? node.fttr_onu_id : -1
 		}).then(function(r) {
 			if (r && r.ok === false) {
 				ui.addNotification(null, E('p', {}, r.error || (label + '失败')), 'danger');
-				return;
+				return r;
 			}
-			ui.addNotification(null, E('p', {}, '已执行：' + label), 'info');
+			ui.addTimeLimitedNotification(null, E('p', {}, '已执行：' + label), 2500, 'notice');
 			self.reloadView(container);
+			return r;
 		});
 	},
 
@@ -213,93 +221,104 @@ return view.extend({
 
 			var actions = [];
 			if (n.is_fttr_onu) {
-				actions.push(E('button', { 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '修改房间别名'));
+				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '修改房间别名'));
 				actions.push(E('button', {
+					'type': 'button',
 					'class': 'zmesh-btn zmesh-btn-sm',
 					'click': function() {
-						if (!window.confirm('确认通过 OMCI 重启 FTTR 从光猫 [' + dispName + ']？'))
-							return;
-						self.sendNodeCmd(n, 'reboot_onu', '重启从光猫 ' + dispName, container);
+						api.confirmModal('重启 FTTR 从光猫', '确认通过 OMCI 重启 FTTR 从光猫 [' + dispName + ']？', '确认重启', function() {
+							return self.sendNodeCmd(n, 'reboot_onu', '重启从光猫 ' + dispName, container);
+						});
 					}
 				}, '重启从光猫'));
 				actions.push(E('button', {
+					'type': 'button',
 					'class': 'zmesh-btn zmesh-btn-sm' + (n.blocked ? '' : ' zmesh-btn-danger'),
 					'click': function() {
 						var cmd = n.blocked ? 'unisolate_onu' : 'isolate_onu';
 						var actName = n.blocked ? '恢复从光猫光路' : '隔离从光猫光路';
-						if (!n.blocked && !window.confirm('确认隔离从光猫 [' + dispName + '] 的下行光路？'))
+						if (!n.blocked) {
+							api.confirmModal('隔离从光猫光路', '确认隔离从光猫 [' + dispName + '] 的下行光路？', '确认隔离', function() {
+								return self.sendNodeCmd(n, cmd, actName + ' ' + dispName, container);
+							});
 							return;
+						}
 						self.sendNodeCmd(n, cmd, actName + ' ' + dispName, container);
 					}
 				}, n.blocked ? '恢复光路' : '光路隔离'));
 				actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': L.url('admin/network/zte-fttr') }, '光路详情'));
 				actions.push(E('button', {
+					'type': 'button',
 					'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger',
 					'click': function() {
 						var isOn = (n.online !== false);
 						var tip = '确认删除 FTTR 从光猫 [' + dispName + '] 的别名与登记记录？' +
 							(isOn ? '\n提示：该从光猫当前在线，若光纤未拔出将会被 OLT 自动重新发现。' : '');
-						if (!window.confirm(tip))
-							return;
-						self.sendNodeCmd(n, 'remove_node', '删除从光猫 ' + dispName, container);
+						api.confirmModal('删除 FTTR 从光猫记录', tip, '删除节点', function() {
+							return self.sendNodeCmd(n, 'remove_node', '删除从光猫 ' + dispName, container);
+						});
 					}
 				}, '删除节点'));
 			} else if (isExtAp) {
-				actions.push(E('button', { 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '修改房间别名'));
+				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '修改房间别名'));
 				if (nodeAdminUrl)
 					actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': nodeAdminUrl, 'target': '_blank', 'rel': 'noopener' }, '打开原厂后台'));
 				if (!isLocal) {
 					actions.push(E('button', {
+						'type': 'button',
 						'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger',
 						'click': function() {
-							if (!window.confirm('确认移除通用 L2 纳管节点 [' + dispName + ']？移除后可随时在总览页邻居表中重新纳入拓扑。'))
-								return;
-							self.sendNodeCmd(n, 'remove_node', '删除通用 L2 节点 ' + dispName, container);
+							api.confirmModal('移除通用 L2 纳管节点', '确认移除通用 L2 纳管节点 [' + dispName + ']？移除后可随时在总览页邻居表中重新纳入拓扑。', '删除节点', function() {
+								return self.sendNodeCmd(n, 'remove_node', '删除通用 L2 节点 ' + dispName, container);
+							});
 						}
 					}, '删除节点'));
 				}
 			} else if (isTpEasyMesh) {
-				actions.push(E('button', { 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '射频(0x8006)与别名'));
+				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '射频(0x8006)与别名'));
 				if (n.vendor === 'TP-Link')
 					actions.push(E('span', { 'class': 'zmesh-pill muted', 'title': 'TP-Link 原厂易展子路由入网后固件默认关闭独立 Web 后台（返回 HTTP 403），由主路由统一管控' }, '原厂后台已托管(403)'));
 				else if (nodeAdminUrl)
 					actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': nodeAdminUrl, 'target': '_blank', 'rel': 'noopener' }, '打开原厂后台'));
 				if (!isLocal) {
 					actions.push(E('button', {
+						'type': 'button',
 						'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger',
 						'click': function() {
-							if (!window.confirm('确认移除易展 / EasyMesh 子路由 [' + dispName + '] 及其自动热同步白名单记录？移除后该设备必须重新按机身易展/WPS 键才能再次入网。'))
-								return;
-							self.sendNodeCmd(n, 'remove_node', '删除易展子路由 ' + dispName, container);
+							api.confirmModal('移除易展 / EasyMesh 子路由', '确认移除易展 / EasyMesh 子路由 [' + dispName + '] 及其自动热同步白名单记录？移除后该设备必须重新按机身易展/WPS 键才能再次入网。', '删除节点', function() {
+								return self.sendNodeCmd(n, 'remove_node', '删除易展子路由 ' + dispName, container);
+							});
 						}
 					}, '删除节点'));
 				}
 			} else {
-				actions.push(E('button', { 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '射频与别名'));
-				actions.push(E('button', { 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'led_on', '开启面板指示灯 (' + dispName + ')', container); } }, '开灯'));
-				actions.push(E('button', { 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'led_off', '关闭面板指示灯 (' + dispName + ')', container); } }, '夜间关灯'));
-				actions.push(E('button', { 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'locate', '面板灯闪烁定位 (' + dispName + ')', container); } }, '闪灯定位'));
+				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '射频与别名'));
+				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'led_on', '开启面板指示灯 (' + dispName + ')', container); } }, '开灯'));
+				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'led_off', '关闭面板指示灯 (' + dispName + ')', container); } }, '夜间关灯'));
+				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'locate', '面板灯闪烁定位 (' + dispName + ')', container); } }, '闪灯定位'));
 				if (nodeAdminUrl)
 					actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': nodeAdminUrl, 'target': '_blank', 'rel': 'noopener' }, isOem ? '打开原厂后台' : '打开后台'));
 				if (!isLocal) {
 					actions.push(E('button', {
+						'type': 'button',
 						'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger',
 						'click': function() {
-							if (!window.confirm('确认远程重启子路由 [' + dispName + ']？该节点下挂终端将短暂断连。'))
-								return;
-							self.sendNodeCmd(n, 'reboot', '重启子路由 ' + dispName, container);
+							api.confirmModal('重启子路由节点', '确认远程重启子路由 [' + dispName + ']？该节点下挂终端将短暂断连。', '重启节点', function() {
+								return self.sendNodeCmd(n, 'reboot', '重启子路由 ' + dispName, container);
+							});
 						}
 					}, '重启节点'));
 					actions.push(E('button', {
+						'type': 'button',
 						'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger',
 						'click': function() {
 							var isOn = (n.online !== false);
 							var tip = isOn ?
 								('确认从节点列表删除 [' + dispName + '] 及其授权白名单/别名/射频记录？\n提示：删除后将同步吊销 1905 免按重连白名单。') :
 								('确认删除离线节点 [' + dispName + '] 及其授权白名单/别名/射频记录？');
-							if (!window.confirm(tip))
-								return;
-							self.sendNodeCmd(n, 'remove_node', '删除节点 ' + dispName, container);
+							api.confirmModal('删除子路由节点', tip, '删除节点', function() {
+								return self.sendNodeCmd(n, 'remove_node', '删除节点 ' + dispName, container);
+							});
 						}
 					}, '删除节点'));
 				}

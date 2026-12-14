@@ -183,10 +183,9 @@ return view.extend({
 		o.depends('mode', 'proxy');
 
 		o = s.taboption('route', form.DummyValue, '_lan_hosts_pick', _('局域网设备快选'));
-		o.rawhtml = true;
 		o.modalonly = true;
 		o.depends('mode', 'proxy');
-		o.cfgvalue = function(section_id) {
+		o.renderWidget = function(section_id) {
 			return api.renderLanHostQuickFill(section_id, 'backend_url', latestSt, true);
 		};
 
@@ -239,11 +238,10 @@ return view.extend({
 		o.depends('acl_mode', 'deny');
 
 		o = s.taboption('acl', form.DummyValue, '_acl_presets', _('快捷网段'));
-		o.rawhtml = true;
 		o.modalonly = true;
 		o.depends('acl_mode', 'allow');
 		o.depends('acl_mode', 'deny');
-		o.cfgvalue = function(section_id) {
+		o.renderWidget = function(section_id) {
 			return api.renderAclPresetButtons(section_id, latestSt);
 		};
 

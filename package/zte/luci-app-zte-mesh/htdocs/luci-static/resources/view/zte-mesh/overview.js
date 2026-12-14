@@ -25,13 +25,15 @@ return view.extend({
 			'placeholder': '默认: ' + (node.alias || node.hostname || node.node_id) + '（留空恢复默认）',
 			'style': 'flex:1;min-width:160px;'
 		});
+		var errEl = E('div', { 'class': 'alert-message danger', 'style': 'display:none;margin-bottom:10px;' });
 		var saveAliasBtn = E('button', {
 			'type': 'button',
-			'class': 'zmesh-btn zmesh-btn-primary'
+			'class': 'btn zmesh-btn zmesh-btn-primary'
 		}, '保存别名');
 		var doSaveAlias = function() {
 			if (saveAliasBtn.disabled)
 				return;
+			errEl.style.display = 'none';
 			saveAliasBtn.disabled = true;
 			saveAliasBtn.textContent = '保存中...';
 			api.saveNodeOverride({
@@ -42,17 +44,19 @@ return view.extend({
 				saveAliasBtn.disabled = false;
 				saveAliasBtn.textContent = '保存别名';
 				if (res && res.ok === false) {
-					ui.addNotification(null, E('p', {}, res.error || '保存节点别名失败'), 'danger');
+					errEl.textContent = res.error || '保存节点别名失败';
+					errEl.style.display = '';
 					return;
 				}
 				ui.hideModal();
-				ui.addNotification(null, E('p', {}, '节点别名已更新并同步至节点配置与首页'), 'info');
+				ui.addTimeLimitedNotification(null, E('p', {}, '节点别名已更新并同步至节点配置与首页'), 3000, 'notice');
 				if (container)
 					self.refresh(container);
 			}).catch(function(err) {
 				saveAliasBtn.disabled = false;
 				saveAliasBtn.textContent = '保存别名';
-				ui.addNotification(null, E('p', {}, '保存失败: ' + (err && err.message ? err.message : String(err))), 'danger');
+				errEl.textContent = '保存失败: ' + (err && err.message ? err.message : String(err));
+				errEl.style.display = '';
 			});
 		};
 		saveAliasBtn.addEventListener('click', doSaveAlias);
@@ -64,6 +68,7 @@ return view.extend({
 		});
 
 		var blocks = [
+			errEl,
 			E('p', { 'class': 'zmesh-sub', 'style': 'margin-top:0;' },
 				'原厂型号: ' + (node.oem_name || node.model || '-') +
 				' | 协议栈: ' + api.protoTag(node) +
@@ -167,43 +172,49 @@ return view.extend({
 		var isRemovable = (node.role === 'agent' || !!node.is_fttr_onu);
 		var nodeUrl = (!node.is_fttr_onu && node.role === 'agent' && !isTpStockRe) ? api.formatHostUrl(node.ip, isOemStock ? '/' : '/cgi-bin/luci/') : '';
 		var delBtn = isRemovable ? E('button', {
-			'class': 'zmesh-btn zmesh-btn-danger',
-			'style': 'margin-right:auto;',
+			'type': 'button',
+			'class': 'btn zmesh-btn zmesh-btn-danger',
 			'click': function() {
 				var disp = node.alias || node.hostname || node.node_id;
 				var isOn = (node.online !== false);
 				var tip = isOn ?
 					('确认删除节点 [' + disp + '] 及其配对白名单/别名记录？\n提示：删除后将移出免按键续约名单并断开其无线回程关联。') :
 					('确认删除离线节点 [' + disp + '] 及其配对白名单/别名记录？');
-				if (!window.confirm(tip))
-					return;
-				api.meshAction({
-					cmd: 'remove_node',
-					node_id: node.node_id,
-					onu_id: (node.fttr_onu_id !== undefined) ? node.fttr_onu_id : -1
-				}).then(function(r) {
-					if (r && r.ok === false) {
-						ui.addNotification(null, E('p', {}, r.error || '删除节点失败'), 'danger');
-						return;
+				api.confirmModal(
+					'确认删除节点',
+					tip,
+					'删除节点',
+					function() {
+						return api.meshAction({
+							cmd: 'remove_node',
+							node_id: node.node_id,
+							onu_id: (node.fttr_onu_id !== undefined) ? node.fttr_onu_id : -1
+						}).then(function(r) {
+							if (r && r.ok === false)
+								return r;
+							ui.addTimeLimitedNotification(null, E('p', {}, '已删除节点：' + disp), 3000, 'notice');
+							if (container)
+								self.refresh(container);
+							return r;
+						});
+					},
+					function() {
+						self.showNodeDetailModal(node, container);
 					}
-					ui.hideModal();
-					ui.addNotification(null, E('p', {}, '已删除节点：' + disp), 'info');
-					if (container)
-						self.refresh(container);
-				});
+				);
 			}
 		}, '删除节点') : '';
-		blocks.push(E('div', { 'style': 'margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;' }, [
-			delBtn,
-			node.is_fttr_onu ? E('a', { 'class': 'zmesh-btn', 'href': L.url('admin/network/zte-fttr') }, '前往 FTTR 全光组网详情') : '',
+		blocks.push(E('div', { 'class': 'button-row', 'style': 'margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+			E('button', { 'type': 'button', 'class': 'btn zmesh-btn', 'click': ui.hideModal }, '关闭'),
+			node.is_fttr_onu ? E('a', { 'class': 'btn zmesh-btn', 'href': L.url('admin/network/zte-fttr') }, '前往 FTTR 全光组网详情') : '',
 			isTpStockRe ? E('span', { 'class': 'zmesh-pill muted', 'title': 'TP-Link 原厂易展子路由入网后固件默认禁用独立 Web 后台（返回 HTTP 403），由主路由统一管控' }, '原厂子路由后台已托管 (固件默认 403)') : '',
-			nodeUrl ? E('a', { 'class': 'zmesh-btn', 'href': nodeUrl, 'target': '_blank', 'rel': 'noopener' }, '访问该节点后台 (' + node.ip + ')') : '',
-			E('button', { 'class': 'zmesh-btn zmesh-btn-primary', 'click': ui.hideModal }, '关闭')
+			nodeUrl ? E('a', { 'class': 'btn zmesh-btn', 'href': nodeUrl, 'target': '_blank', 'rel': 'noopener' }, '访问该节点后台 (' + node.ip + ')') : '',
+			delBtn
 		]));
 
 		ui.showModal('节点详情 — ' + (node.alias || node.hostname || node.node_id), [
 			E('div', { 'class': 'zmesh-modal' }, blocks)
-		]);
+		], 'cbi-modal');
 	},
 
 	triggerWpsPair: function(container, preferRole) {
@@ -222,7 +233,7 @@ return view.extend({
 			var msg = isSub ?
 				'已作为【子路由】开启 120 秒待绑定窗口（本机 LAN DHCP 已静默）。请按住母路由 WPS 键 ≥2 秒（或在母路由网页点配对）。' :
 				'已开启 120 秒跨品牌并发配对窗口！无需进原厂后台改中继模式：请按下 TP-Link“易展”键、中兴/ZWRT“Mesh/WPS”键，或插网线接入 LAN 口（其余品牌自动走通用 L2 识别）。';
-			ui.addNotification(null, E('p', {}, msg), 'info');
+			ui.addTimeLimitedNotification(null, E('p', {}, msg), 4500, 'notice');
 			self.refresh(container);
 		}).catch(function() {
 			self.busy = false;
@@ -241,6 +252,7 @@ return view.extend({
 						'正在二层 (0x893A) 搜索上级主路由：绑定成功后本机 192.168.1.1 将自动转为 DHCP 客户端并接入主网（若 60s 未联通自动安全回滚）。')
 				]),
 				E('button', {
+					'type': 'button',
 					'class': 'zmesh-btn',
 					'click': function() {
 						api.meshAction({ cmd: 'stop_pair' }).then(function() { self.refresh(container); });
@@ -279,6 +291,7 @@ return view.extend({
 					api.pill('cyan', '通用 L2 识别就绪')
 				]),
 				E('button', {
+					'type': 'button',
 					'class': 'zmesh-btn zmesh-btn-sm',
 					'click': function() {
 						api.meshAction({ cmd: 'stop_pair' }).then(function() { self.refresh(container); });
@@ -376,24 +389,38 @@ return view.extend({
 						'当前设备尚未激活 Mesh（默认静默防误绑）：无物理 WPS 键的主网关可直接点“作为母路由开启并配对”，再去按原厂子路由的易展 / Mesh / WPS 键；若本机当子路由则点“作为子路由接入”。'),
 				E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;' }, [
 					isUncfg ? E('button', {
+						'type': 'button',
 						'class': 'zmesh-btn zmesh-btn-primary',
 						'click': function() { self.triggerWpsPair(container, 'controller'); }
 					}, '作为母路由开启并配对 (120s)') : '',
 					E('button', {
+						'type': 'button',
 						'class': isUncfg ? 'zmesh-btn' : 'zmesh-btn zmesh-btn-primary',
 						'click': function() { self.triggerWpsPair(container, 'agent'); }
 					}, '作为子路由接入母路由 (120s)'),
 					(isAgent && d.enabled) ? E('button', {
+						'type': 'button',
 						'class': 'zmesh-btn zmesh-btn-danger',
 						'click': function() {
-							if (!window.confirm('确认解绑脱离当前 Mesh 集群，并还原绑定前的 192.168.1.1 独立路由与 DHCP 配置？'))
-								return;
-							self.busy = true;
-							api.meshAction({ cmd: 'unbind' }).then(function() {
-								self.busy = false;
-								ui.addNotification(null, E('p', {}, '已触发解绑还原，设备正切回独立路由 IP (默认 192.168.1.1)'), 'info');
-								self.refresh(container);
-							}).catch(function() { self.busy = false; });
+							api.confirmModal(
+								'解绑恢复独立路由',
+								'确认解绑脱离当前 Mesh 集群，并还原绑定前的 192.168.1.1 独立路由与 DHCP 配置？',
+								'确认解绑',
+								function() {
+									self.busy = true;
+									return api.meshAction({ cmd: 'unbind' }).then(function(r) {
+										self.busy = false;
+										if (r && r.ok === false)
+											return r;
+										ui.addTimeLimitedNotification(null, E('p', {}, '已触发解绑还原，设备正切回独立路由 IP (默认 192.168.1.1)'), 4000, 'notice');
+										self.refresh(container);
+										return r;
+									}).catch(function(err) {
+										self.busy = false;
+										throw err;
+									});
+								}
+							);
 						}
 					}, '解绑恢复独立路由') : '',
 					ctrlUrl ? E('a', { 'class': 'zmesh-btn', 'href': ctrlUrl }, '跳转母路由管理页') : ''
@@ -412,14 +439,16 @@ return view.extend({
 					]),
 					(!isAgent && !isUncfg) ? E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;' }, [
 						E('button', {
+							'type': 'button',
 							'class': 'zmesh-btn',
 							'click': function() {
 								api.meshAction({ cmd: 'sync_all' }).then(function() {
-									ui.addNotification(null, E('p', {}, '已触发全网 ZWRT 节点与已注册 1905/易展原厂子路由 (0x000A) 热同步'), 'info');
+									ui.addTimeLimitedNotification(null, E('p', {}, '已触发全网 ZWRT 节点与已注册 1905/易展原厂子路由 (0x000A) 热同步'), 3000, 'notice');
 								});
 							}
 						}, '一键全网同步'),
 						E('button', {
+							'type': 'button',
 							'class': 'zmesh-btn zmesh-btn-primary',
 							'click': function() { self.triggerWpsPair(container, 'controller'); }
 						}, '开启多品牌配对 (120s)')
@@ -510,6 +539,7 @@ return view.extend({
 										E('a', { 'href': 'http://' + nb.ip + '/', 'target': '_blank', 'rel': 'noopener' }, nb.ip) :
 										(nb.ip || '-')),
 								E('td', {}, canAdopt ? E('button', {
+									'type': 'button',
 									'class': 'zmesh-btn zmesh-btn-primary',
 									'style': 'padding:4px 10px;font-size:12px;',
 									'click': function() {
@@ -523,7 +553,7 @@ return view.extend({
 										}).then(function(res) {
 											self.busy = false;
 											if (res && res.ok)
-												ui.addNotification(null, E('p', {}, '已将 ' + (nb.model || nb.al_mac) + ' 纳入 ZWRT 跨品牌拓扑'), 'info');
+												ui.addTimeLimitedNotification(null, E('p', {}, '已将 ' + (nb.model || nb.al_mac) + ' 纳入 ZWRT 跨品牌拓扑'), 3000, 'notice');
 											else
 												ui.addNotification(null, E('p', {}, '纳入失败：' + (res && res.error ? res.error : '未知错误')), 'warning');
 											self.refresh(container);

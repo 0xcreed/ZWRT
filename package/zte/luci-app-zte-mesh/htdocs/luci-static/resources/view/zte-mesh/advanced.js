@@ -248,6 +248,7 @@ return view.extend({
 		});
 
 		var saveAdvBtn = !isAgent ? E('button', {
+			'type': 'button',
 			'class': 'zmesh-btn zmesh-btn-primary',
 			'click': function() {
 				saveAdvBtn.setAttribute('disabled', 'disabled');
@@ -280,7 +281,7 @@ return view.extend({
 					if (r && r.ok === false)
 						ui.addNotification(null, E('p', {}, r.error), 'danger');
 					else
-						ui.addNotification(null, E('p', {}, '漫游参数、原厂安全门控、定时计划与 MAC 访问控制已保存并同步'), 'info');
+						ui.addTimeLimitedNotification(null, E('p', {}, '漫游参数、原厂安全门控、定时计划与 MAC 访问控制已保存并同步'), 3000, 'notice');
 				}).catch(function() {
 					saveAdvBtn.removeAttribute('disabled');
 				});
@@ -300,7 +301,7 @@ return view.extend({
 						ui.addNotification(null, E('p', {}, r.error || '开启嗅探失败'), 'danger');
 						return;
 					}
-					ui.addNotification(null, E('p', {}, '已开启 30 秒原厂 L2 握手与空口 IE 0xDD 脱敏嗅探'), 'info');
+					ui.addTimeLimitedNotification(null, E('p', {}, '已开启 30 秒原厂 L2 握手与空口 IE 0xDD 脱敏嗅探'), 3000, 'notice');
 					window.setTimeout(loadDiagPanel, 800);
 				}).catch(function() {
 					sniffBtn.removeAttribute('disabled');

@@ -38,7 +38,7 @@ return view.extend({
 		var runSync = function(sectionId, titleText) {
 			ui.showModal(titleText, [
 				E('p', { 'class': 'spinning' }, _('正在提交更改并向 DNS 服务商同步解析记录...'))
-			]);
+			], 'cbi-modal');
 			return m.save(null, true).catch(function() {}).then(function() {
 				return uci.apply();
 			}).catch(function() {}).then(function() {
@@ -166,10 +166,9 @@ return view.extend({
 		o.modalonly = true;
 
 		o = s.taboption('basic', form.DummyValue, '_cb_tpl', _('Callback 模板'));
-		o.rawhtml = true;
 		o.modalonly = true;
 		o.depends('provider', 'callback');
-		o.cfgvalue = function(section_id) {
+		o.renderWidget = function(section_id) {
 			var btns = api.CALLBACK_TEMPLATES.map(function(tpl) {
 				return E('button', {
 					'type': 'button',

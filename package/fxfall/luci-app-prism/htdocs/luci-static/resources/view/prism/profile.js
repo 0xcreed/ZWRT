@@ -166,8 +166,7 @@ return view.extend({
 		o.depends('sub_auto_update', '1');
 
 		o = s.option(form.DummyValue, '_profile_actions', _('快捷同步与导入'));
-		o.rawhtml = true;
-		o.cfgvalue = function() {
+		o.renderWidget = function() {
 			return E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' }, [
 				fileInput,
 				E('button', {

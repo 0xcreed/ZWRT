@@ -114,6 +114,28 @@ function ip4InCidr(ipStr, cidrStr) {
     return (toNum(ipStr) & mask) === (toNum(parts[0]) & mask);
 }
 
+function showConfirmModal(title, message, confirmLabel, onConfirm) {
+    ui.showModal(title || _('Confirmation'), [
+        E('p', { 'style': 'line-height:1.6;' }, [ message ]),
+        E('div', { 'class': 'button-row' }, [
+            E('button', {
+                'type': 'button',
+                'class': 'btn cbi-button cbi-button-neutral',
+                'click': ui.hideModal
+            }, [ _('Cancel') ]),
+            E('button', {
+                'type': 'button',
+                'class': 'btn cbi-button cbi-button-negative',
+                'click': function() {
+                    ui.hideModal();
+                    if (typeof onConfirm === 'function')
+                        onConfirm();
+                }
+            }, [ confirmLabel || _('Confirm') ])
+        ])
+    ], 'cbi-modal');
+}
+
 return view.extend({
     load: function() {
         return Promise.all([
@@ -149,7 +171,7 @@ return view.extend({
     runAsyncUpdateModal: function(map, target, url, filePath, progressText) {
         var self = this;
         var msgNode = E('p', { 'class': 'spinning' }, [ progressText || _('Downloading, validating and reloading rules...') ]);
-        ui.showModal(_('Updating Rules'), [ msgNode ]);
+        ui.showModal(_('Updating Rules'), [ msgNode ], 'cbi-modal');
 
         return callStartUpdate(target, url || '', filePath || '').then(function(res) {
             if (!res || !res.result)
@@ -175,7 +197,7 @@ return view.extend({
     openLanHostPicker: function(map, defaultSet, onDone) {
         ui.showModal(_('Pick LAN Devices'), [
             E('p', { 'class': 'spinning' }, _('Scanning DHCP leases, ARP and IPv6 neighbor tables...'))
-        ]);
+        ], 'cbi-modal');
 
         return callGetLanHosts().then(function(res) {
             var hosts = (res && Array.isArray(res.hosts)) ? res.hosts : [];
@@ -251,19 +273,18 @@ return view.extend({
                     }
                     ui.hideModal();
                     if (added > 0) {
-                        ui.addNotification(null, E('p', _('Added %d device entries to @%s. Click "Save & Apply" to activate.').format(added, setName)), 'info');
+                        ui.addTimeLimitedNotification(null, E('p', _('Added %d device entries to @%s. Click "Save & Apply" to activate.').format(added, setName)), 3500, 'notice');
                         if (typeof onDone === 'function') onDone();
                     }
                 }
             }, _('Add Selected'));
 
-            bodyNodes.push(E('div', { 'class': 'right' }, [
-                E('button', { 'class': 'btn', 'type': 'button', 'click': ui.hideModal }, _('Cancel')),
-                ' ',
+            bodyNodes.push(E('div', { 'class': 'button-row' }, [
+                E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'type': 'button', 'click': ui.hideModal }, _('Cancel')),
                 applyBtn
             ]));
 
-            ui.showModal(_('Pick LAN Devices'), bodyNodes);
+            ui.showModal(_('Pick LAN Devices'), bodyNodes, 'cbi-modal');
         }).catch(function(err) {
             ui.hideModal();
             ui.addNotification(null, E('p', _('Error: %s').format(err.message || String(err))), 'error');
@@ -277,6 +298,7 @@ return view.extend({
             var host = it.host || '';
             var ts = it.ts ? new Date(it.ts * 1000).toLocaleTimeString() : '-';
             var wlBtn = E('button', {
+                'type': 'button',
                 'class': 'btn cbi-button cbi-button-apply',
                 'style': 'padding: 2px 8px; font-size: 12px;',
                 'click': function(ev) {
@@ -308,10 +330,10 @@ return view.extend({
                     ])
                 ].concat(rows))
                 : E('p', {}, _('No blocked domains recorded in the ring buffer yet.')),
-            E('div', { 'class': 'right', 'style': 'margin-top:12px;' }, [
-                E('button', { 'class': 'btn', 'type': 'button', 'click': ui.hideModal }, _('Close'))
+            E('div', { 'class': 'button-row' }, [
+                E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'type': 'button', 'click': ui.hideModal }, _('Close'))
             ])
-        ]);
+        ], 'cbi-modal');
     },
 
     refreshStatus: function(map, node) {
@@ -535,11 +557,11 @@ return view.extend({
     },
 
     handleRestart: function() {
-        ui.showModal(null, [ E('p', { 'class': 'spinning' }, _('Restarting FlowProxy service...')) ]);
+        ui.showModal(_('Restarting Service'), [ E('p', { 'class': 'spinning' }, _('Restarting FlowProxy service...')) ], 'cbi-modal');
         return callRestartService().then(L.bind(function(res) {
             ui.hideModal();
             if (res && res.result) {
-                ui.addNotification(null, E('p', _('FlowProxy service restarted successfully.')), 'info');
+                ui.addTimeLimitedNotification(null, E('p', _('FlowProxy service restarted successfully.')), 3000, 'notice');
                 window.setTimeout(function() { location.reload(); }, 1200);
             } else {
                 ui.addNotification(null, E('p', _('Failed to restart FlowProxy service.')), 'error');
@@ -590,7 +612,7 @@ return view.extend({
                     if (!res || !res.result) throw new Error((res && res.error || _('Configuration import failed.')) +
                         (res && res.details ? '\n' + res.details : ''));
                     ui.hideModal();
-                    ui.addNotification(null, E('p', _('Configuration imported and applied successfully.')), 'info');
+                    ui.addTimeLimitedNotification(null, E('p', _('Configuration imported and applied successfully.')), 3000, 'notice');
                     window.setTimeout(function() { location.reload(); }, 1000);
                 }).catch(function(err) { dom.content(error, err.message); button.disabled = false; });
             };
@@ -600,8 +622,8 @@ return view.extend({
         ui.showModal(_('Import configuration'), [
             E('p', {}, _('Import replaces all saved FlowProxy settings, rules and lists (compatible with v1 and v2 backups). Rules are validated first; an apply failure restores the previous configuration.')),
             input, error,
-            E('div', { class: 'right' }, [ E('button', { class: 'btn', type: 'button', click: ui.hideModal }, _('Cancel')), ' ', button ])
-        ]);
+            E('div', { 'class': 'button-row' }, [ E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'type': 'button', 'click': ui.hideModal }, _('Cancel')), button ])
+        ], 'cbi-modal');
     },
 
     render: function(data) {
@@ -958,7 +980,7 @@ return view.extend({
                                     'checked': (val !== '0') ? 'checked' : null,
                                     'change': function(ev) {
                                         uci.set('flowproxy', 'global', switch_opt, ev.target.checked ? '1' : '0');
-                                        ui.addNotification(null, E('p', _('Master switch updated.')), 'info');
+                                        ui.addTimeLimitedNotification(null, E('p', _('Master switch updated.')), 2500, 'notice');
                                     }
                                 }),
                                 E('span', {}, _('enable protocol'))
@@ -976,28 +998,34 @@ return view.extend({
                 var addBtn = node.querySelector('.cbi-button-add');
                 if (addBtn) addBtn.innerText = _('Add rule');
                 var resetBtn = E('button', {
+                    'type': 'button',
                     'class': 'cbi-button cbi-button-reset',
                     'style': 'margin-left: 10px;',
-                    'click': ui.createHandlerFn(self, function() {
-                        if (confirm(_('this will delete ALL current %s rules and generate default templates. are you sure?').format(label))) {
-                            uci.sections('flowproxy', type).forEach(function(r) { uci.remove('flowproxy', r['.name']); });
-                            var defs = [
-                                { t: 'src_mac', v: '@no_proxy_src_mac' },
-                                { t: 'dst_ip', v: '@private_dst_ip_v4' },
-                                { t: 'dst_ip', v: '@chnroute_dst_ip_v4' },
-                                { t: 'dst_port', v: (type === 'tcp_rule') ? '@no_proxy_dst_tcp_ports' : '@no_proxy_dst_udp_ports' }
-                            ];
-                            defs.forEach(function(r) {
-                                var sid = uci.add('flowproxy', type);
-                                uci.set('flowproxy', sid, 'enabled', '1');
-                                uci.set('flowproxy', sid, 'match_type', r.t);
-                                uci.set('flowproxy', sid, 'match_value', r.v);
-                                uci.set('flowproxy', sid, 'action', 'return');
-                                uci.set('flowproxy', sid, 'counter', '0');
-                            });
-                            return m.load().then(refreshTable);
-                        }
-                    })
+                    'click': function() {
+                        showConfirmModal(
+                            _('Reset Rule Templates'),
+                            _('this will delete ALL current %s rules and generate default templates. are you sure?').format(label),
+                            _('reset %s templates').format(label),
+                            function() {
+                                uci.sections('flowproxy', type).forEach(function(r) { uci.remove('flowproxy', r['.name']); });
+                                var defs = [
+                                    { t: 'src_mac', v: '@no_proxy_src_mac' },
+                                    { t: 'dst_ip', v: '@private_dst_ip_v4' },
+                                    { t: 'dst_ip', v: '@chnroute_dst_ip_v4' },
+                                    { t: 'dst_port', v: (type === 'tcp_rule') ? '@no_proxy_dst_tcp_ports' : '@no_proxy_dst_udp_ports' }
+                                ];
+                                defs.forEach(function(r) {
+                                    var sid = uci.add('flowproxy', type);
+                                    uci.set('flowproxy', sid, 'enabled', '1');
+                                    uci.set('flowproxy', sid, 'match_type', r.t);
+                                    uci.set('flowproxy', sid, 'match_value', r.v);
+                                    uci.set('flowproxy', sid, 'action', 'return');
+                                    uci.set('flowproxy', sid, 'counter', '0');
+                                });
+                                m.load().then(refreshTable);
+                            }
+                        );
+                    }
                 }, _('reset %s templates').format(label));
                 node.appendChild(resetBtn);
                 return node;
@@ -1160,7 +1188,7 @@ return view.extend({
             'private_dst_ip_v4', 'private_dst_ip_v6', 'chnroute_dst_ip_v4', 'chnroute_dst_ip_v6'
         ]);
         var sg = s.taboption('lists', form.SectionValue, '_list_custom', form.GridSection, 'nftset', _('Custom nftables sets'));
-        sg.subsection.addremove = true; sg.subsection.anonymous = false; sg.subsection.nodescription = true;
+        sg.subsection.addremove = true; sg.subsection.anonymous = false; sg.subsection.nodescriptions = true;
         sg.subsection.filter = function(sid) { return builtInIds.indexOf(sid) === -1; };
         sg.subsection.option(form.Flag, 'enabled', _('Enabled')).default = '1';
         o = sg.subsection.option(form.ListValue, 'type', _('Element Type'));
@@ -1187,6 +1215,8 @@ return view.extend({
         var cDlOpt = sg.subsection.option(form.Button, '_dl_custom', _('Online sync'));
         cDlOpt.inputtitle = _('Update now');
         cDlOpt.inputstyle = 'apply';
+        cDlOpt.editable = true;
+        cDlOpt.modalonly = false;
         cDlOpt.onclick = function(ev, sid) {
             var url = cUrlOpt.formvalue(sid) || uci.get('flowproxy', sid, 'download_url');
             var path = cFpOpt.formvalue(sid) || uci.get('flowproxy', sid, 'file_path');
@@ -1380,7 +1410,7 @@ return view.extend({
                             var el = document.getElementById('gen-code');
                             if (el && navigator.clipboard) {
                                 navigator.clipboard.writeText(el.innerText);
-                                ui.addNotification(null, E('p', _('Copied')), 'info');
+                                ui.addTimeLimitedNotification(null, E('p', _('Copied')), 2000, 'notice');
                             }
                         }
                     }, [ _('Copy Config') ])
@@ -1435,8 +1465,9 @@ return view.extend({
                         'class': 'cbi-button cbi-button-reset',
                         'style': 'margin-left: 10px;',
                         'click': L.bind(function() {
-                            if (confirm(_('Clear logs?')))
+                            showConfirmModal(_('Clear Logs'), _('Clear logs?'), _('Clear Logs'), function() {
                                 callClearLogs().then(L.bind(self.refreshLogs, self));
+                            });
                         }, self)
                     }, [ _('Clear Logs') ])
                 ]),
