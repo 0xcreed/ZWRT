@@ -65,10 +65,17 @@ return view.extend({
 								'重测距/重启',
 								function() {
 									self.busy = true;
-									api.oltAction({ cmd: 'reboot_onu', onu_id: onu.onu_id }).then(function() {
+									return api.oltAction({ cmd: 'reboot_onu', onu_id: onu.onu_id }).then(function(res) {
 										self.busy = false;
 										self.refresh(container);
-									}).catch(function() { self.busy = false; });
+										return res;
+									}).catch(function(err) {
+										self.busy = false;
+										throw err;
+									});
+								},
+								function() {
+									self.openOnuModal(onu, container);
 								}
 							);
 						}
@@ -174,10 +181,14 @@ return view.extend({
 								var doLaser = function() {
 									var cmd = olt.laser_on ? 'laser_off' : 'laser_on';
 									self.busy = true;
-									api.oltAction({ cmd: cmd, onu_id: -1 }).then(function() {
+									return api.oltAction({ cmd: cmd, onu_id: -1 }).then(function(res) {
 										self.busy = false;
 										self.refresh(container);
-									}).catch(function() { self.busy = false; });
+										return res;
+									}).catch(function(err) {
+										self.busy = false;
+										throw err;
+									});
 								};
 								if (olt.laser_on) {
 									api.confirmModal('关闭下行激光器', '确认关闭下行 1490nm 激光器？所有下挂 FTTR 从光猫将立即断纤下线。', '确认关闭', doLaser);

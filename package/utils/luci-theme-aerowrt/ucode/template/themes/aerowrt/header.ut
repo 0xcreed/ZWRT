@@ -3,7 +3,7 @@
 	const boardinfo = ubus.call('system', 'board');
 	const hostname = striptags(boardinfo?.hostname ?? 'OpenWrt');
 	const page_title = striptags(`${hostname}${node?.title ? ` - ${node.title}` : ''}`);
-	const awrt_rev = `${version?.luciversion ?? '25.12'}-awrt2`;
+	const awrt_rev = `${version?.luciversion ?? '25.12'}-awrt3`;
 	http.prepare_content('text/html; charset=UTF-8');
 -%}
 <!DOCTYPE html>

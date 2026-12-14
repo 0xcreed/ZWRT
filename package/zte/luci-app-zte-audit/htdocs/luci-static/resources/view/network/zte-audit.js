@@ -669,6 +669,7 @@ return view.extend({
 			]),
 			E('div', { style: 'margin-top:14px;display:flex;justify-content:flex-end;gap:10px;' }, [
 				E('button', {
+					'type': 'button',
 					'class': 'cbi-button cbi-button-apply',
 					click: function() {
 						self.saveSettings({
@@ -720,6 +721,7 @@ return view.extend({
 					E('span', {}, '自动刷新')
 				]),
 				E('button', {
+					'type': 'button',
 					'class': running ? 'cbi-button cbi-button-reset' : 'cbi-button cbi-button-apply',
 					click: function() {
 						var nextEn = !(running || uciEnabled);
@@ -773,6 +775,7 @@ return view.extend({
 			[ 'settings', '引擎与 NPU 协同设置' ]
 		].map(function(t) {
 			return E('button', {
+				'type': 'button',
 				'class': 'zaudit-tab' + (self.activeTab === t[0] ? ' active' : ''),
 				click: function() {
 					self.activeTab = t[0];

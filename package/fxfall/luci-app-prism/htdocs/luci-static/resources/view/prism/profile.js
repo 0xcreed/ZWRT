@@ -170,6 +170,7 @@ return view.extend({
 			return E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' }, [
 				fileInput,
 				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-action',
 					'click': function(ev) {
 						ev.preventDefault();
@@ -196,6 +197,7 @@ return view.extend({
 					}
 				}, _('立即拉取远程配置')),
 				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-neutral',
 					'click': function(ev) {
 						ev.preventDefault();
@@ -204,6 +206,7 @@ return view.extend({
 					}
 				}, isSingbox ? _('导入本地 JSON 文件') : _('导入本地 YAML 文件')),
 				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-neutral',
 					'click': function(ev) {
 						ev.preventDefault();
@@ -211,6 +214,7 @@ return view.extend({
 					}
 				}, _('读取选中文件到编辑器')),
 				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-negative',
 					'click': function(ev) {
 						ev.preventDefault();
@@ -325,6 +329,7 @@ return view.extend({
 				pathBadgeWrap,
 				E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;' }, [
 					E('button', {
+						'type': 'button',
 						'class': 'btn cbi-button cbi-button-save',
 						'click': function(ev) {
 							ev.preventDefault();
@@ -332,6 +337,7 @@ return view.extend({
 						}
 					}, _('仅保存文件')),
 					E('button', {
+						'type': 'button',
 						'class': 'btn cbi-button cbi-button-apply',
 						'click': function(ev) {
 							ev.preventDefault();
@@ -339,6 +345,7 @@ return view.extend({
 						}
 					}, _('保存并热重载服务')),
 					E('button', {
+						'type': 'button',
 						'class': 'btn cbi-button cbi-button-neutral',
 						'click': function(ev) {
 							ev.preventDefault();
