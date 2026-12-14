@@ -674,7 +674,16 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  			u32 tx_retries = 0, tx_failed = 0, count;
  
  			if (v3 && (info & MT_TX_FREE_MPDU_HEADER_V3)) {
-@@ -941,13 +992,22 @@
+@@ -933,6 +984,8 @@
+ 			continue;
+ 
+ 		for (i = 0; i < 1 + v3; i++) {
++			int sw_ba;
++
+ 			if (v3) {
+ 				msdu = (info >> (15 * i)) & MT_TX_FREE_MSDU_ID_V3;
+ 				if (msdu == MT_TX_FREE_MSDU_ID_V3)
+@@ -941,13 +994,26 @@
  				msdu = FIELD_GET(MT_TX_FREE_MSDU_ID, info);
  			}
  			count++;
@@ -686,18 +695,41 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  			if (!txwi)
  				continue;
  
++			sw_ba = mt7915_zte_woe_prep_sw_tx_ba(dev, sta, wcid,
++							     txwi);
 +			if (sta && wcid)
 +				mt76_wcid_add_poll(&dev->mt76, wcid);
  			mt76_connac2_txwi_free(mdev, txwi, sta, &free_list);
- 		}
- 	}
+-		}
+-	}
++			if (sw_ba >= 0)
++				mt7915_zte_woe_done_sw_tx_ba(dev, sw_ba);
++		}
++	}
 +
 +	if (woe_pkts && sta && wcid)
 +		mt7915_zte_woe_tx_free_sta(dev, sta, wcid, woe_pkts);
  
  	mt7915_mac_tx_free_done(dev, &free_list, wake);
  }
-@@ -988,13 +1048,16 @@
+@@ -972,12 +1038,16 @@
+ 	for (i = 0; i < count; i++) {
+ 		struct mt76_txwi_cache *txwi;
+ 		u16 msdu = le16_to_cpu(info[i]);
++		int sw_ba;
+ 
+ 		txwi = mt76_token_release(mdev, msdu, &wake);
+ 		if (!txwi)
+ 			continue;
+ 
++		sw_ba = mt7915_zte_woe_prep_sw_tx_ba(dev, NULL, NULL, txwi);
+ 		mt76_connac2_txwi_free(mdev, txwi, NULL, &free_list);
++		if (sw_ba >= 0)
++			mt7915_zte_woe_done_sw_tx_ba(dev, sw_ba);
+ 	}
+ 
+ 	mt7915_mac_tx_free_done(dev, &free_list, wake);
+@@ -988,13 +1058,16 @@
  	struct mt7915_sta *msta = NULL;
  	struct mt76_wcid *wcid;
  	__le32 *txs_data = data;
@@ -716,7 +748,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  		return;
  
  	rcu_read_lock();
-@@ -1005,7 +1068,7 @@
+@@ -1005,7 +1078,7 @@
  
  	msta = container_of(wcid, struct mt7915_sta, wcid);
  
@@ -725,7 +757,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  		mt76_connac2_mac_fill_txs(&dev->mt76, wcid, txs_data);
  	else
  		mt76_connac2_mac_add_txs_skb(&dev->mt76, wcid, pid, txs_data);
-@@ -1013,7 +1076,13 @@
+@@ -1013,7 +1086,13 @@
  	if (!wcid->sta)
  		goto out;
  
@@ -740,7 +772,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  
  out:
  	rcu_read_unlock();
-@@ -1455,11 +1524,22 @@
+@@ -1455,11 +1534,22 @@
  
  	mt76_reset_device(&dev->mt76);
  
@@ -764,7 +796,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  	dev->recovery.hw_full_reset = false;
  
  	mutex_unlock(&dev->mt76.mutex);
-@@ -1956,6 +2036,7 @@
+@@ -1956,6 +2046,7 @@
  	u32 changed;
  	LIST_HEAD(list);
  
@@ -772,7 +804,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  	spin_lock_bh(&dev->mt76.sta_poll_lock);
  	list_splice_init(&dev->sta_rc_list, &list);
  
-@@ -1966,21 +2047,28 @@
+@@ -1966,21 +2057,28 @@
  		msta->changed = 0;
  		spin_unlock_bh(&dev->mt76.sta_poll_lock);
  
@@ -809,7 +841,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  }
  
  void mt7915_mac_work(struct work_struct *work)
-@@ -2008,6 +2096,7 @@
+@@ -2008,6 +2106,7 @@
  	mutex_unlock(&mphy->dev->mutex);
  
  	mt76_tx_status_check(mphy->dev, false);
@@ -1039,18 +1071,23 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  	spin_unlock_bh(&dev->mt76.sta_poll_lock);
  }
  
-@@ -1341,6 +1418,10 @@
+@@ -1341,6 +1418,15 @@
  		return;
  
  	mt76_connac_mcu_wtbl_update_hdr_trans(&dev->mt76, vif, sta);
-+	if (mt7915_zte_woe_is_active(dev))
++	if (mt7915_zte_woe_is_active(dev)) {
 +		mt76_connac_mcu_sta_update_hdr_trans(&dev->mt76, vif,
 +						     &msta->wcid,
 +						     MCU_EXT_CMD(STA_REC_UPDATE));
++		if (vif->type == NL80211_IFTYPE_STATION &&
++		    !msta->wcid.sta_disabled)
++			mt7915_zte_woe_sta_4addr(dev, vif, msta->wcid.idx,
++						 sta->addr, enabled);
++	}
  }
  
  static void mt7915_sta_set_decap_offload(struct ieee80211_hw *hw,
-@@ -1351,6 +1432,12 @@
+@@ -1351,6 +1437,12 @@
  	struct mt7915_dev *dev = mt7915_hw_dev(hw);
  	struct mt7915_sta *msta = (struct mt7915_sta *)sta->drv_priv;
  
@@ -1063,7 +1100,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  	if (enabled)
  		set_bit(MT_WCID_FLAG_HDR_TRANS, &msta->wcid.flags);
  	else
-@@ -1360,6 +1447,10 @@
+@@ -1360,6 +1452,10 @@
  		return;
  
  	mt76_connac_mcu_wtbl_update_hdr_trans(&dev->mt76, vif, sta);
@@ -1074,14 +1111,10 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  }
  
  static int mt7915_sta_set_txpwr(struct ieee80211_hw *hw,
-@@ -1800,6 +1891,35 @@
- 	else
- 		path->mtk_wdma.wcid = 0x3ff;
+@@ -1804,6 +1900,35 @@
  
-+	ctx->dev = NULL;
-+
-+	return 0;
-+}
+ 	return 0;
+ }
 +#elif defined(CONFIG_MT7915_ZTE_WOE)
 +static int
 +mt7915_zte_net_fill_forward_path(struct ieee80211_hw *hw,
@@ -1107,10 +1140,14 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +
 +	path->type = DEV_PATH_IEEE80211;
 +	path->dev = ctx->dev;
- 	ctx->dev = NULL;
++	ctx->dev = NULL;
++
++	return 0;
++}
+ #endif
  
- 	return 0;
-@@ -1874,6 +1994,8 @@
+ static void
+@@ -1874,6 +1999,8 @@
  #ifdef CONFIG_NET_MEDIATEK_SOC_WED
  	.net_fill_forward_path = mt7915_net_fill_forward_path,
  	.net_setup_tc = mt76_wed_net_setup_tc,
@@ -1234,7 +1271,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  struct pci_driver mt7915_hif_driver = {
 --- /dev/null
 +++ b/mt7915/zte_woe.c
-@@ -0,0 +1,1579 @@
+@@ -0,0 +1,1912 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279132 / ZX279133 0-CPU Hardware WOE Adapter for mt76 / mt7915e (MT7916)
@@ -1248,7 +1285,11 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 + * devices and boards without the ZTE WOE platform driver run unmodified mt76.
 + */
 +
++#include <linux/atomic.h>
++#include <linux/bitmap.h>
++#include <linux/build_bug.h>
 +#include <linux/delay.h>
++#include <linux/if_ether.h>
 +#include <linux/jiffies.h>
 +#include <linux/moduleparam.h>
 +#include <linux/pci.h>
@@ -1274,8 +1315,13 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +#define MT7915_ZTE_WOE_SER_READY_LOOPS		500U /* 500 x 100 us = 50 ms */
 +#define MT7915_ZTE_WOE_STA_POLL_JIFFIES		(HZ / 4)
 +#define MT7915_ZTE_WOE_RX_RATE_JIFFIES		(HZ / 4)
++#define MT7915_ZTE_WOE_BA_TIDS			8U
 +#define MT7915_ZTE_WOE_BA_KEEPALIVE_JIFFIES	(HZ / 4)
-+#define MT7915_ZTE_WOE_BA_START_JIFFIES		HZ
++#define MT7915_ZTE_WOE_BA_START_JIFFIES		(2 * HZ)
++#define MT7915_ZTE_WOE_BA_RETRY_JIFFIES		(HZ / 2)
++#define MT7915_ZTE_WOE_BA_BUSY_JIFFIES		(16 * HZ)
++#define MT7915_ZTE_WOE_BA_WMM_BURST_PKTS	64U
++#define MT7915_ZTE_WOE_BA_WMM_MASK		(BIT(0) | BIT(1) | BIT(4) | BIT(6))
 +
 +/*
 + * WFDMA PRI_DLY_INT_CFG (20 us/tick):
@@ -1338,7 +1384,11 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	unsigned long rx_rate_next[MT7916_WTBL_SIZE];
 +	struct rate_info rx_rate_cache[MT7916_WTBL_SIZE];
 +	unsigned long ba_keepalive_next[MT7916_WTBL_SIZE];
-+	unsigned long ba_start_next[MT7916_WTBL_SIZE];
++	unsigned long ba_start_next[MT7916_WTBL_SIZE][MT7915_ZTE_WOE_BA_TIDS];
++	atomic_t ba_burst_pkts[MT7916_WTBL_SIZE];
++	DECLARE_BITMAP(ba_active_tids,
++		       MT7916_WTBL_SIZE * MT7915_ZTE_WOE_BA_TIDS);
++	DECLARE_BITMAP(sta_valid, MT7916_WTBL_SIZE);
 +	unsigned long sta_active_next[MT7916_WTBL_SIZE];
 +	struct mt7915_woe_band bands[ZTE_WOE_MAX_PORTS];
 +};
@@ -2378,40 +2428,247 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	return false;
 +}
 +
++static bool mt7915_woe_ba_reset_blocked(const struct mt7915_dev *dev,
++					const struct mt7915_zte_woe_ctx *ctx)
++{
++	const struct mt76_phy *ext_phy;
++
++	if (!dev || !ctx || !READ_ONCE(ctx->active))
++		return true;
++	if (READ_ONCE(ctx->ser_in_progress) ||
++	    dev->recovery.hw_full_reset ||
++	    dev->recovery.restart ||
++	    test_bit(MT76_RESET, &dev->mphy.state) ||
++	    test_bit(MT76_MCU_RESET, &dev->mphy.state))
++		return true;
++	ext_phy = dev->mt76.phys[MT_BAND1];
++	return ext_phy && test_bit(MT76_RESET, &ext_phy->state);
++}
++
++static bool mt7915_woe_sta_agg_capable(const struct ieee80211_sta *sta)
++{
++	if (!sta || !sta->wme)
++		return false;
++	return sta->valid_links ||
++	       sta->deflink.ht_cap.ht_supported ||
++	       sta->deflink.vht_cap.vht_supported ||
++	       sta->deflink.he_cap.has_he ||
++	       sta->deflink.eht_cap.has_eht;
++}
++
++/*
++ * Authoritative operational TX BA state in MT7916 WTBL:
++ *  - wcid->ampdu_state is set prematurely before ieee80211_start_tx_ba_session
++ *    (or at AMPDU_TX_START) and stays stuck at 1 if mac80211 cancels tid_start_tx
++ *    before AMPDU_TX_START without invoking drv_ampdu_action(AMPDU_TX_STOP_*).
++ *  - mtxq->aggr is true if and only if IEEE80211_AMPDU_TX_OPERATIONAL programmed
++ *    STA_REC_BA into MT7916 MCU and has not yet been stopped.
++ */
++static bool mt7915_woe_tx_ba_operational(struct ieee80211_sta *sta,
++					 struct mt76_wcid *wcid, u8 tid)
++{
++	struct ieee80211_txq *txq;
++	struct mt76_txq *mtxq;
++
++	if (!sta || !wcid || tid >= MT7915_ZTE_WOE_BA_TIDS)
++		return false;
++	if (tid < ARRAY_SIZE(sta->txq)) {
++		txq = READ_ONCE(sta->txq[tid]);
++		if (txq) {
++			mtxq = (struct mt76_txq *)txq->drv_priv;
++			return READ_ONCE(mtxq->aggr);
++		}
++	}
++	return test_bit(tid, &wcid->ampdu_state);
++}
++
++static void mt7915_woe_clear_sta_ba_tracking(struct mt7915_zte_woe_ctx *ctx,
++					     u16 wcid, bool clear_active_tids)
++{
++	u8 tid;
++
++	if (!ctx || wcid >= MT7916_WTBL_SIZE)
++		return;
++	WRITE_ONCE(ctx->ba_keepalive_next[wcid], 0UL);
++	atomic_set(&ctx->ba_burst_pkts[wcid], 0);
++	for (tid = 0; tid < MT7915_ZTE_WOE_BA_TIDS; tid++) {
++		WRITE_ONCE(ctx->ba_start_next[wcid][tid], 0UL);
++		if (clear_active_tids)
++			clear_bit(wcid * MT7915_ZTE_WOE_BA_TIDS + tid,
++				  ctx->ba_active_tids);
++	}
++}
++
++int mt7915_zte_woe_prep_sw_tx_ba(struct mt7915_dev *dev,
++				 struct ieee80211_sta *sta,
++				 struct mt76_wcid *wcid,
++				 struct mt76_txwi_cache *t)
++{
++	struct mt7915_zte_woe_ctx *ctx;
++	__le32 *txwi;
++	u32 val2, val3;
++	bool was_ampdu;
++	u16 fc, idx;
++	u8 tid;
++
++	if (!dev || !t || !t->skb)
++		return -1;
++	ctx = dev->mt76.woe;
++	if (mt7915_woe_ba_reset_blocked(dev, ctx))
++		return -1;
++	if (unlikely(t->skb->protocol == cpu_to_be16(ETH_P_PAE)))
++		return -1;
++
++	txwi = (__le32 *)mt76_get_txwi_ptr(&dev->mt76, t);
++	val2 = le32_to_cpu(txwi[2]);
++	fc = (FIELD_GET(MT_TXD2_FRAME_TYPE, val2) << 2) |
++	     (FIELD_GET(MT_TXD2_SUB_TYPE, val2) << 4);
++	if (unlikely(fc != (IEEE80211_FTYPE_DATA | IEEE80211_STYPE_QOS_DATA)))
++		return -1;
++	val3 = le32_to_cpu(txwi[3]);
++	if (unlikely((val2 & (MT_TXD2_MULTICAST | MT_TXD2_FIX_RATE)) ||
++		     (val3 & (MT_TXD3_NO_ACK | MT_TXD3_BA_DISABLE))))
++		return -1;
++
++	rcu_read_lock();
++	if (!wcid) {
++		idx = le32_get_bits(txwi[1], MT_TXD1_WLAN_IDX);
++		wcid = mt76_wcid_ptr(dev, idx);
++	}
++	if (!wcid || !wcid->sta || wcid->sta_disabled ||
++	    wcid->idx >= MT7916_WTBL_SIZE ||
++	    !test_bit(wcid->idx, ctx->sta_valid) ||
++	    rcu_access_pointer(dev->mt76.wcid[wcid->idx]) != wcid) {
++		rcu_read_unlock();
++		return -1;
++	}
++	if (!sta)
++		sta = wcid_to_sta(wcid);
++	if (!mt7915_woe_sta_agg_capable(sta)) {
++		rcu_read_unlock();
++		return -1;
++	}
++	idx = wcid->idx;
++	tid = le32_get_bits(txwi[1], MT_TXD1_TID);
++	if (tid >= MT7915_ZTE_WOE_BA_TIDS) {
++		rcu_read_unlock();
++		return -1;
++	}
++	was_ampdu = test_bit(tid, &wcid->ampdu_state);
++	rcu_read_unlock();
++
++	return ((int)idx << 9) | (was_ampdu ? BIT(8) : 0) | tid;
++}
++
++void mt7915_zte_woe_done_sw_tx_ba(struct mt7915_dev *dev, int sw_ba)
++{
++	struct mt7915_zte_woe_ctx *ctx;
++	struct ieee80211_sta *sta;
++	struct mt76_wcid *wcid;
++	bool was_ampdu;
++	u16 idx;
++	u8 tid;
++
++	if (!dev || sw_ba < 0)
++		return;
++	ctx = dev->mt76.woe;
++	if (mt7915_woe_ba_reset_blocked(dev, ctx))
++		return;
++
++	idx = (u16)(sw_ba >> 9);
++	was_ampdu = !!(sw_ba & BIT(8));
++	tid = (u8)(sw_ba & 0x7);
++	if (idx >= MT7916_WTBL_SIZE || !test_bit(idx, ctx->sta_valid))
++		return;
++
++	rcu_read_lock();
++	wcid = mt76_wcid_ptr(dev, idx);
++	if (!wcid || !wcid->sta || wcid->sta_disabled ||
++	    !test_bit(idx, ctx->sta_valid)) {
++		rcu_read_unlock();
++		return;
++	}
++	set_bit(idx * MT7915_ZTE_WOE_BA_TIDS + tid, ctx->ba_active_tids);
++	sta = wcid_to_sta(wcid);
++	if (!sta || mt7915_woe_tx_ba_operational(sta, wcid, tid)) {
++		rcu_read_unlock();
++		return;
++	}
++	if (!was_ampdu && test_bit(tid, &wcid->ampdu_state)) {
++		unsigned long exp =
++			(jiffies + MT7915_ZTE_WOE_BA_START_JIFFIES) ?: 1UL;
++
++		WRITE_ONCE(ctx->ba_start_next[idx][tid], exp);
++		rcu_read_unlock();
++		return;
++	}
++	if (!was_ampdu && tid < 6U &&
++	    (sta->deflink.ht_cap.ht_supported || sta->deflink.he_cap.has_he)) {
++		unsigned long now = jiffies;
++		unsigned long next = READ_ONCE(ctx->ba_start_next[idx][tid]);
++
++		if (!next || time_after_eq(now, next))
++			WRITE_ONCE(ctx->ba_start_next[idx][tid],
++				   (now + MT7915_ZTE_WOE_BA_RETRY_JIFFIES) ?: 1UL);
++		rcu_read_unlock();
++		return;
++	}
++	mt7915_zte_woe_check_tx_ba(dev, wcid, tid);
++	rcu_read_unlock();
++}
++
 +void mt7915_zte_woe_check_tx_ba(struct mt7915_dev *dev,
 +				struct mt76_wcid *wcid, u8 tid)
 +{
 +	struct mt7915_zte_woe_ctx *ctx;
 +	struct ieee80211_sta *sta;
-+	unsigned long now, next;
++	unsigned long now, next, delta;
 +	u16 idx;
++	int ret;
 +
-+	if (!dev || !wcid || !wcid->sta || wcid->sta_disabled || tid >= 6U)
++	if (!dev || !wcid || !wcid->sta || wcid->sta_disabled ||
++	    tid >= MT7915_ZTE_WOE_BA_TIDS)
 +		return;
 +	ctx = dev->mt76.woe;
 +	idx = wcid->idx;
-+	if (!ctx || !READ_ONCE(ctx->active) || idx >= MT7916_WTBL_SIZE)
++	if (mt7915_woe_ba_reset_blocked(dev, ctx) ||
++	    idx >= MT7916_WTBL_SIZE || !test_bit(idx, ctx->sta_valid))
 +		return;
-+	if (test_bit(tid, &wcid->ampdu_state))
-+		return;
++
++	rcu_read_lock();
++	if (rcu_access_pointer(dev->mt76.wcid[idx]) != wcid ||
++	    !wcid->sta || wcid->sta_disabled ||
++	    !test_bit(idx, ctx->sta_valid))
++		goto out_unlock;
 +
 +	sta = wcid_to_sta(wcid);
-+	if (!sta ||
-+	    !(sta->deflink.ht_cap.ht_supported || sta->deflink.he_cap.has_he))
-+		return;
++	if (!mt7915_woe_sta_agg_capable(sta))
++		goto out_unlock;
++
++	set_bit(idx * MT7915_ZTE_WOE_BA_TIDS + tid, ctx->ba_active_tids);
++	if (mt7915_woe_tx_ba_operational(sta, wcid, tid))
++		goto out_unlock;
 +
 +	now = jiffies;
-+	next = READ_ONCE(ctx->ba_start_next[idx]);
++	next = READ_ONCE(ctx->ba_start_next[idx][tid]);
 +	if (next && time_before(now, next))
-+		return;
++		goto out_unlock;
 +
-+	WRITE_ONCE(ctx->ba_start_next[idx],
-+		   (now + MT7915_ZTE_WOE_BA_START_JIFFIES) ?: 1UL);
-+	rcu_read_lock();
-+	if (!test_and_set_bit(tid, &wcid->ampdu_state)) {
-+		if (ieee80211_start_tx_ba_session(sta, tid, 0))
++	ret = ieee80211_start_tx_ba_session(sta, tid, 0);
++	if (ret == 0 || ret == -EAGAIN) {
++		delta = MT7915_ZTE_WOE_BA_START_JIFFIES;
++	} else if (ret == -EBUSY) {
++		if (!mt7915_woe_tx_ba_operational(sta, wcid, tid))
 +			clear_bit(tid, &wcid->ampdu_state);
++		delta = MT7915_ZTE_WOE_BA_BUSY_JIFFIES;
++	} else {
++		if (!mt7915_woe_tx_ba_operational(sta, wcid, tid))
++			clear_bit(tid, &wcid->ampdu_state);
++		delta = MT7915_ZTE_WOE_BA_RETRY_JIFFIES;
 +	}
++	WRITE_ONCE(ctx->ba_start_next[idx][tid], (now + delta) ?: 1UL);
++
++out_unlock:
 +	rcu_read_unlock();
 +}
 +
@@ -2420,9 +2677,11 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +				struct mt76_wcid *wcid, u32 pkts)
 +{
 +	struct mt7915_zte_woe_ctx *ctx;
-+	unsigned long now, next;
++	unsigned long now, next, bit_base;
++	u8 active_mask, tid;
 +	u16 idx;
-+	u8 tid;
++
++	BUILD_BUG_ON(BITS_PER_LONG % MT7915_ZTE_WOE_BA_TIDS != 0);
 +
 +	if (!dev || !sta || !wcid || !pkts)
 +		return;
@@ -2432,8 +2691,12 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +
 +	ctx = dev->mt76.woe;
 +	idx = wcid->idx;
-+	if (!ctx || !READ_ONCE(ctx->active) || idx >= MT7916_WTBL_SIZE)
++	if (mt7915_woe_ba_reset_blocked(dev, ctx) ||
++	    idx >= MT7916_WTBL_SIZE || !test_bit(idx, ctx->sta_valid))
 +		return;
++
++	atomic_add((int)pkts, &ctx->ba_burst_pkts[idx]);
++	bit_base = (unsigned long)idx * MT7915_ZTE_WOE_BA_TIDS;
 +
 +	now = jiffies;
 +	next = READ_ONCE(ctx->ba_keepalive_next[idx]);
@@ -2447,16 +2710,32 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +		};
 +		struct ieee80211_hw *hw =
 +			mt76_phy_hw(&dev->mt76, wcid->phy_idx);
++		u32 window_pkts =
++			(u32)atomic_xchg(&ctx->ba_burst_pkts[idx], 0);
 +
 +		WRITE_ONCE(ctx->ba_keepalive_next[idx],
 +			   (now + MT7915_ZTE_WOE_BA_KEEPALIVE_JIFFIES) ?: 1UL);
 +		info.status.rates[0].idx = -1;
 +		rcu_read_lock();
-+		if (READ_ONCE(wcid->ampdu_state)) {
-+			for (tid = 0; tid < 8U; tid++) {
-+				if (test_bit(tid, &wcid->ampdu_state))
-+					ieee80211_refresh_tx_agg_session_timer(
-+						sta, tid);
++		if (rcu_access_pointer(dev->mt76.wcid[idx]) != wcid ||
++		    !wcid->sta || wcid->sta_disabled ||
++		    !test_bit(idx, ctx->sta_valid)) {
++			rcu_read_unlock();
++			return;
++		}
++		for (tid = 0; tid < MT7915_ZTE_WOE_BA_TIDS; tid++) {
++			if (test_bit(tid, &wcid->ampdu_state) ||
++			    mt7915_woe_tx_ba_operational(sta, wcid, tid))
++				ieee80211_refresh_tx_agg_session_timer(sta,
++								       tid);
++		}
++		if (window_pkts >= MT7915_ZTE_WOE_BA_WMM_BURST_PKTS) {
++			u8 wmm_mask = MT7915_ZTE_WOE_BA_WMM_MASK;
++
++			while (wmm_mask) {
++				tid = __ffs(wmm_mask);
++				wmm_mask &= ~BIT(tid);
++				set_bit(bit_base + tid, ctx->ba_active_tids);
 +			}
 +		}
 +		/*
@@ -2473,8 +2752,23 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +		rcu_read_unlock();
 +	}
 +
-+	if (!test_bit(0, &wcid->ampdu_state))
-+		mt7915_zte_woe_check_tx_ba(dev, wcid, 0);
++	rcu_read_lock();
++	if (rcu_access_pointer(dev->mt76.wcid[idx]) == wcid &&
++	    wcid->sta && !wcid->sta_disabled &&
++	    test_bit(idx, ctx->sta_valid)) {
++		if (!mt7915_woe_tx_ba_operational(sta, wcid, 0))
++			mt7915_zte_woe_check_tx_ba(dev, wcid, 0);
++
++		active_mask = (u8)((READ_ONCE(ctx->ba_active_tids[bit_base / BITS_PER_LONG]) >>
++				    (bit_base % BITS_PER_LONG)) & 0xfeU);
++		while (active_mask) {
++			tid = __ffs(active_mask);
++			active_mask &= ~BIT(tid);
++			if (!mt7915_woe_tx_ba_operational(sta, wcid, tid))
++				mt7915_zte_woe_check_tx_ba(dev, wcid, tid);
++		}
++	}
++	rcu_read_unlock();
 +}
 +
 +void mt7915_zte_woe_refresh_sta_active(struct mt7915_phy *phy,
@@ -2493,7 +2787,8 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	dev = phy->dev;
 +	ctx = dev->mt76.woe;
 +	idx = wcid->idx;
-+	if (!ctx || !READ_ONCE(ctx->active) || idx >= MT7916_WTBL_SIZE)
++	if (!ctx || !READ_ONCE(ctx->active) ||
++	    idx >= MT7916_WTBL_SIZE || !test_bit(idx, ctx->sta_valid))
 +		return;
 +
 +	now = jiffies;
@@ -2518,9 +2813,13 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +		info.status.rates[0].idx = -1;
 +		if (hw) {
 +			rcu_read_lock();
-+			spin_lock_bh(&dev->mt76.rx_lock);
-+			ieee80211_tx_status_ext(hw, &status);
-+			spin_unlock_bh(&dev->mt76.rx_lock);
++			if (rcu_access_pointer(dev->mt76.wcid[idx]) == wcid &&
++			    wcid->sta && !wcid->sta_disabled &&
++			    test_bit(idx, ctx->sta_valid)) {
++				spin_lock_bh(&dev->mt76.rx_lock);
++				ieee80211_tx_status_ext(hw, &status);
++				spin_unlock_bh(&dev->mt76.rx_lock);
++			}
 +			rcu_read_unlock();
 +		}
 +	}
@@ -2642,18 +2941,81 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	struct net_device *ndev = mt7915_woe_vif_ndev(vif);
 +	int vport;
 +
-+	if (!ctx || !ndev)
++	if (!ctx)
 +		return;
-+	if (wcid < MT7916_WTBL_SIZE) {
++	if (!valid && wcid < MT7916_WTBL_SIZE) {
++		clear_bit(wcid, ctx->sta_valid);
 +		WRITE_ONCE(ctx->sta_poll_next[wcid], 0UL);
 +		WRITE_ONCE(ctx->rx_rate_next[wcid], 0UL);
-+		WRITE_ONCE(ctx->ba_keepalive_next[wcid], 0UL);
-+		WRITE_ONCE(ctx->ba_start_next[wcid], 0UL);
 +		WRITE_ONCE(ctx->sta_active_next[wcid], 0UL);
++		mt7915_woe_clear_sta_ba_tracking(ctx, wcid, true);
++	}
++	if (!ndev)
++		return;
++	if (valid && wcid < MT7916_WTBL_SIZE) {
++		bool was_valid = test_and_set_bit(wcid, ctx->sta_valid);
++
++		WRITE_ONCE(ctx->sta_poll_next[wcid], 0UL);
++		WRITE_ONCE(ctx->rx_rate_next[wcid], 0UL);
++		WRITE_ONCE(ctx->sta_active_next[wcid], 0UL);
++		mt7915_woe_clear_sta_ba_tracking(ctx, wcid, !was_valid);
 +	}
 +	vport = zte_wifi_get_vport(ndev);
 +	if (vport >= 16)
 +		zte_wltbl_sta_update(wcid, (u8)vport, addr, valid);
++}
++
++void mt7915_zte_woe_sta_4addr(struct mt7915_dev *dev,
++			      struct ieee80211_vif *vif,
++			      u16 wcid, const u8 *addr, bool enabled)
++{
++	struct mt7915_zte_woe_ctx *ctx = dev ? dev->mt76.woe : NULL;
++	struct wireless_dev *wdev = vif ? ieee80211_vif_to_wdev(vif) : NULL;
++	struct net_device *ndev = wdev ? wdev->netdev : NULL;
++	struct mt7915_vif *mvif;
++	int vport;
++
++	if (!dev || !is_mt7916(&dev->mt76) || !ctx || !vif ||
++	    vif->type != NL80211_IFTYPE_STATION)
++		return;
++
++	if (!enabled) {
++		if (wcid < MT7916_WTBL_SIZE) {
++			clear_bit(wcid, ctx->sta_valid);
++			WRITE_ONCE(ctx->sta_poll_next[wcid], 0UL);
++			WRITE_ONCE(ctx->rx_rate_next[wcid], 0UL);
++			WRITE_ONCE(ctx->sta_active_next[wcid], 0UL);
++			mt7915_woe_clear_sta_ba_tracking(ctx, wcid, true);
++		}
++		if (ndev) {
++			vport = zte_wifi_get_vport(ndev);
++			if (vport >= 16)
++				zte_wltbl_sta_update(wcid, (u8)vport, addr,
++						     false);
++		}
++		return;
++	}
++
++	if (!ndev)
++		return;
++	mvif = (struct mt7915_vif *)vif->drv_priv;
++	vport = zte_wifi_vport_register(ndev, mvif->mt76.idx,
++					mvif->mt76.band_idx);
++	if (vport >= 16)
++		zte_wltbl_bssid_update((u8)vport,
++				       vif->bss_conf.bssid,
++				       mvif->mt76.band_idx,
++				       vif->cfg.assoc);
++	if (wcid < MT7916_WTBL_SIZE) {
++		bool was_valid = test_and_set_bit(wcid, ctx->sta_valid);
++
++		WRITE_ONCE(ctx->sta_poll_next[wcid], 0UL);
++		WRITE_ONCE(ctx->rx_rate_next[wcid], 0UL);
++		WRITE_ONCE(ctx->sta_active_next[wcid], 0UL);
++		mt7915_woe_clear_sta_ba_tracking(ctx, wcid, !was_valid);
++	}
++	if (vport >= 16)
++		zte_wltbl_sta_update(wcid, (u8)vport, addr, true);
 +}
 +
 +void mt7915_zte_woe_ba_start(struct mt7915_dev *dev,
@@ -2745,11 +3107,19 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +			memset(per_cpu_ptr(ctx->pcpu_free, cpu), 0,
 +			       sizeof(struct mt7915_zte_woe_free_batch));
 +	}
-+	memset(ctx->sta_poll_next, 0, sizeof(ctx->sta_poll_next));
-+	memset(ctx->rx_rate_next, 0, sizeof(ctx->rx_rate_next));
-+	memset(ctx->ba_keepalive_next, 0, sizeof(ctx->ba_keepalive_next));
-+	memset(ctx->ba_start_next, 0, sizeof(ctx->ba_start_next));
-+	memset(ctx->sta_active_next, 0, sizeof(ctx->sta_active_next));
++	{
++		bool full_reset = dev->recovery.hw_full_reset ||
++				  dev->recovery.restart;
++
++		if (full_reset)
++			bitmap_zero(ctx->sta_valid, MT7916_WTBL_SIZE);
++		memset(ctx->sta_poll_next, 0, sizeof(ctx->sta_poll_next));
++		memset(ctx->rx_rate_next, 0, sizeof(ctx->rx_rate_next));
++		memset(ctx->sta_active_next, 0, sizeof(ctx->sta_active_next));
++		for (i = 0; i < MT7916_WTBL_SIZE; i++)
++			mt7915_woe_clear_sta_ba_tracking(ctx, (u16)i,
++							 full_reset);
++	}
 +	for (i = 0; i < ZTE_WOE_MAX_PORTS; i++) {
 +		struct mt7915_woe_band *b = &ctx->bands[i];
 +
@@ -2816,11 +3186,12 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +}
 --- /dev/null
 +++ b/mt7915/zte_woe.h
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,242 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef __MT7915_ZTE_WOE_H
 +#define __MT7915_ZTE_WOE_H
 +
++struct mt76_txwi_cache;
 +struct mt76_wcid;
 +struct mt7915_dev;
 +struct mt7915_phy;
@@ -2841,6 +3212,11 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +void mt7915_zte_woe_watchdog(struct mt7915_phy *phy);
 +
 +bool mt7915_zte_woe_tx_free_collect(struct mt7915_dev *dev, u16 token_id);
++int mt7915_zte_woe_prep_sw_tx_ba(struct mt7915_dev *dev,
++				 struct ieee80211_sta *sta,
++				 struct mt76_wcid *wcid,
++				 struct mt76_txwi_cache *t);
++void mt7915_zte_woe_done_sw_tx_ba(struct mt7915_dev *dev, int sw_ba);
 +void mt7915_zte_woe_check_tx_ba(struct mt7915_dev *dev,
 +				struct mt76_wcid *wcid, u8 tid);
 +void mt7915_zte_woe_tx_free_sta(struct mt7915_dev *dev,
@@ -2862,6 +3238,9 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +void mt7915_zte_woe_sta_update(struct mt7915_dev *dev,
 +			       struct ieee80211_vif *vif,
 +			       u16 wcid, const u8 *addr, bool valid);
++void mt7915_zte_woe_sta_4addr(struct mt7915_dev *dev,
++			      struct ieee80211_vif *vif,
++			      u16 wcid, const u8 *addr, bool enabled);
 +void mt7915_zte_woe_ba_start(struct mt7915_dev *dev,
 +			     struct ieee80211_vif *vif,
 +			     u16 wcid, u8 tid, u16 buf_size, u16 ssn);
@@ -2908,6 +3287,24 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	(void)dev;
 +	(void)token_id;
 +	return false;
++}
++static inline int
++mt7915_zte_woe_prep_sw_tx_ba(struct mt7915_dev *dev,
++			     struct ieee80211_sta *sta,
++			     struct mt76_wcid *wcid,
++			     struct mt76_txwi_cache *t)
++{
++	(void)dev;
++	(void)sta;
++	(void)wcid;
++	(void)t;
++	return -1;
++}
++static inline void
++mt7915_zte_woe_done_sw_tx_ba(struct mt7915_dev *dev, int sw_ba)
++{
++	(void)dev;
++	(void)sw_ba;
 +}
 +static inline void
 +mt7915_zte_woe_check_tx_ba(struct mt7915_dev *dev,
@@ -2983,6 +3380,17 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	(void)wcid;
 +	(void)addr;
 +	(void)valid;
++}
++static inline void mt7915_zte_woe_sta_4addr(struct mt7915_dev *dev,
++					    struct ieee80211_vif *vif,
++					    u16 wcid, const u8 *addr,
++					    bool enabled)
++{
++	(void)dev;
++	(void)vif;
++	(void)wcid;
++	(void)addr;
++	(void)enabled;
 +}
 +static inline void mt7915_zte_woe_ba_start(struct mt7915_dev *dev,
 +					   struct ieee80211_vif *vif,
