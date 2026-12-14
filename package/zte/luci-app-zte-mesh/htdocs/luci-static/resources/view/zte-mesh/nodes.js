@@ -140,7 +140,7 @@ return view.extend({
 					'提示：该设备通过通用 L2 识别纳管（第三方私有 Mesh 协议插件接口已预留），请在设备原厂后台设置与主路由相同的 Wi-Fi 名称与密码，本机将自动提供全网拓扑关联与 NPU 0x0b 漫游快转。') : '',
 				E('div', {}, radioBlocks),
 				E('div', { 'class': 'button-row', 'style': 'display:flex;gap:8px;justify-content:flex-end;margin-top:16px;' }, [
-					E('button', { 'type': 'button', 'class': 'btn zmesh-btn', 'click': ui.hideModal }, '取消'),
+					E('button', { 'type': 'button', 'class': 'btn cbi-button-neutral zmesh-btn', 'click': ui.hideModal }, '取消'),
 					saveModalBtn
 				])
 			])
@@ -151,11 +151,11 @@ return view.extend({
 		var self = this;
 		return api.meshAction({
 			cmd: cmd,
-			node_id: node.node_id,
-			onu_id: (node.fttr_onu_id !== undefined) ? node.fttr_onu_id : -1
+			node_id: node ? node.node_id : '',
+			onu_id: (node && node.fttr_onu_id !== undefined) ? node.fttr_onu_id : -1
 		}).then(function(r) {
 			if (r && r.ok === false) {
-				ui.addNotification(null, E('p', {}, r.error || (label + '失败')), 'danger');
+				ui.addTimeLimitedNotification(null, E('p', {}, r.error || (label + '失败')), 4000, 'danger');
 				return r;
 			}
 			ui.addTimeLimitedNotification(null, E('p', {}, '已执行：' + label), 2500, 'notice');
@@ -212,12 +212,19 @@ return view.extend({
 			} else {
 				detailLine = (n.radios || []).map(function(r) {
 					var bTag = (r.subband === '5gh') ? '5G-H' : ((r.subband === '5gl') ? '5G-L' : String(r.band || '2g').toUpperCase());
-					return bTag + ': ' + (r.disabled ? '已关闭' : ('CH ' + r.channel + ' · ' + r.htmode + ' · ' + r.txpower + 'dBm'));
+					var utilStr = (r.chan_util_pct && Number(r.chan_util_pct) > 0) ? (' · 负载 ' + r.chan_util_pct + '%') : '';
+					return bTag + ': ' + (r.disabled ? '已关闭' : ('CH ' + r.channel + ' · ' + r.htmode + ' · ' + r.txpower + 'dBm' + utilStr));
 				}).join('  |  ') || '等待节点上报无线射频能力...';
 			}
 
-			var ledStatus = (!n.is_fttr_onu && (n.light_state === 1 || n.light_state === 0)) ?
-				(' · 面板灯: ' + (n.light_state === 1 ? '常亮' : '已关')) : '';
+			var caps = n.capabilities || {};
+			var canLed = (caps.led !== undefined) ? !!caps.led : (!n.is_fttr_onu && !isExtAp && !isTpEasyMesh);
+			var canLocate = (caps.locate !== undefined) ? !!caps.locate : (!n.is_fttr_onu && !isOem);
+			var canReboot = (caps.reboot !== undefined) ? !!caps.reboot : (!isExtAp && n.proto !== 'easymesh');
+			var ledStatus = (!n.is_fttr_onu && (n.light_state === 1 || n.light_state === 0 || n.led_state === 'on' || n.led_state === 'off')) ?
+				(' · 面板灯: ' + ((n.light_state === 1 || n.led_state === 'on') ? '常亮' : '已关')) : '';
+			var fwStatus = n.fw_ver ? (' · 固件: ' + n.fw_ver) : '';
+			var portStrip = api.renderPortStrip(n.ports);
 
 			var actions = [];
 			if (n.is_fttr_onu) {
@@ -274,31 +281,23 @@ return view.extend({
 						}
 					}, '删除节点'));
 				}
-			} else if (isTpEasyMesh) {
-				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '射频(0x8006)与别名'));
-				if (n.vendor === 'TP-Link')
+			} else {
+				actions.push(E('button', {
+					'type': 'button',
+					'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary',
+					'click': function() { self.openNodeEditor(n, overrides[nidKey], container); }
+				}, isTpEasyMesh ? '射频(0x8006)与别名' : '射频与别名'));
+				if (canLed) {
+					actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'led_on', '开启面板指示灯 (' + dispName + ')', container); } }, '开灯'));
+					actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'led_off', '关闭面板指示灯 (' + dispName + ')', container); } }, '夜间关灯'));
+				}
+				if (canLocate)
+					actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'locate', '面板灯闪烁定位 (' + dispName + ')', container); } }, '闪灯定位'));
+				if (isTpEasyMesh && n.vendor === 'TP-Link')
 					actions.push(E('span', { 'class': 'zmesh-pill muted', 'title': 'TP-Link 原厂易展子路由入网后固件默认关闭独立 Web 后台（返回 HTTP 403），由主路由统一管控' }, '原厂后台已托管(403)'));
 				else if (nodeAdminUrl)
-					actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': nodeAdminUrl, 'target': '_blank', 'rel': 'noopener' }, '打开原厂后台'));
-				if (!isLocal) {
-					actions.push(E('button', {
-						'type': 'button',
-						'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger',
-						'click': function() {
-							api.confirmModal('移除易展 / EasyMesh 子路由', '确认移除易展 / EasyMesh 子路由 [' + dispName + '] 及其自动热同步白名单记录？移除后该设备必须重新按机身易展/WPS 键才能再次入网。', '删除节点', function() {
-								return self.sendNodeCmd(n, 'remove_node', '删除易展子路由 ' + dispName, container);
-							});
-						}
-					}, '删除节点'));
-				}
-			} else {
-				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-primary', 'click': function() { self.openNodeEditor(n, overrides[nidKey], container); } }, '射频与别名'));
-				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'led_on', '开启面板指示灯 (' + dispName + ')', container); } }, '开灯'));
-				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'led_off', '关闭面板指示灯 (' + dispName + ')', container); } }, '夜间关灯'));
-				actions.push(E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(n, 'locate', '面板灯闪烁定位 (' + dispName + ')', container); } }, '闪灯定位'));
-				if (nodeAdminUrl)
 					actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': nodeAdminUrl, 'target': '_blank', 'rel': 'noopener' }, isOem ? '打开原厂后台' : '打开后台'));
-				if (!isLocal) {
+				if (!isLocal && canReboot) {
 					actions.push(E('button', {
 						'type': 'button',
 						'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger',
@@ -308,6 +307,8 @@ return view.extend({
 							});
 						}
 					}, '重启节点'));
+				}
+				if (!isLocal) {
 					actions.push(E('button', {
 						'type': 'button',
 						'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger',
@@ -333,19 +334,26 @@ return view.extend({
 					'型号: ' + (n.oem_name || n.model || '-') +
 					' · 地址: ' + (n.is_fttr_onu ? ('SN ' + (n.fttr_sn || '-')) : (n.ip || '-')) +
 					(n.fttr_parent_sn ? (' · 上联从光猫: ' + n.fttr_parent_sn) : '') +
+					fwStatus +
 					ledStatus),
+				portStrip,
 				E('div', { 'style': 'font-size:12.2px;font-family:var(--zmesh-mono);' }, detailLine),
 				E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;' }, actions)
 			]);
 		});
 
+		var isAgentRole = (dash.role === 'agent');
 		return E('div', { 'class': 'zmesh-root' }, [
 			E('div', { 'class': 'zmesh-card' }, [
 				E('div', { 'class': 'zmesh-head' }, [
 					E('div', {}, [
 						E('h3', { 'class': 'zmesh-title' }, '本机、多品牌子路由（ZWRT / 中兴 / TP-Link 易展 / 通用 L2 节点）与 FTTR 从光猫统一管理'),
-						E('div', { 'class': 'zmesh-sub' }, '按节点协议能力自动适配管控动作：支持 0x8006 跨品牌射频信道/功率调控、中兴 00:19:C6 面板灯与重启、通用 L2 拓扑纳管（扩展接口已预留）及 FTTR 光路管控')
-					])
+						E('div', { 'class': 'zmesh-sub' }, '按节点协议能力自动呈现物理网口协商速率，支持 ZWRT、中兴 00:19:C6 及 TP-Link 易展 (TPDS CCM) 远程面板灯开关、远程重启与 0x8006 射频调控')
+					]),
+					!isAgentRole ? E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap;' }, [
+						E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(null, 'all_leds_on', '全网节点开启指示灯', container); } }, '全网开灯'),
+						E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-sm', 'click': function() { self.sendNodeCmd(null, 'all_leds_off', '全网节点夜间关灯', container); } }, '全网夜间关灯')
+					]) : ''
 				]),
 				E('div', { 'class': 'zmesh-node-grid' }, cards)
 			])

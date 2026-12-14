@@ -61,9 +61,10 @@ return view.extend({
 		var wpsGateChk = E('input', { 'type': 'checkbox', 'checked': cfg.wps_gate_1905 !== false ? 'checked' : null, 'disabled': disAttr });
 
 		var timerState = (Array.isArray(cfg.timers) ? cfg.timers : []).map(function(t) {
+			var sc = ([ 'all', 'guest', 'led', 'reboot' ].indexOf(t.scope) >= 0) ? t.scope : 'all';
 			return {
 				enabled: t.enabled !== false,
-				scope: (t.scope === 'guest') ? 'guest' : 'all',
+				scope: sc,
 				start: t.start || '23:30',
 				end: t.end || '06:30',
 				days: t.days || '0,1,2,3,4,5,6'
@@ -76,10 +77,10 @@ return view.extend({
 			'disabled': disAttr,
 			'click': function() {
 				if (timerState.length >= 8) {
-					ui.addNotification(null, E('p', {}, '定时规则最多支持 8 条'), 'warning');
+					ui.addTimeLimitedNotification(null, E('p', {}, '定时规则最多支持 8 条'), 3500, 'warning');
 					return;
 				}
-				timerState.push({ enabled: true, scope: 'all', start: '23:30', end: '06:30', days: '0,1,2,3,4,5,6' });
+				timerState.push({ enabled: true, scope: 'led', start: '23:00', end: '07:00', days: '0,1,2,3,4,5,6' });
 				renderTimers();
 			}
 		}, '+ 添加定时规则');
@@ -87,7 +88,7 @@ return view.extend({
 		function renderTimers() {
 			if (!timerState.length) {
 				dom.content(timerHost, E('div', { 'class': 'zmesh-sub' },
-					'暂未配置 Wi-Fi 定时静音规则（定时休眠期间仅关闭前传 AP / 访客网络，自动保持无线回程与光纤/有线回程不断连，且在未完成 NTP 校时前绝不误触发）。'));
+					'暂未配置定时规则（支持全网指示灯夜间熄灭、前传/访客 Wi-Fi 定时静音及凌晨定时重启维护，未完成 NTP 校时前绝不误触发）。'));
 				return;
 			}
 			var rows = timerState.map(function(tr, idx) {
@@ -111,14 +112,33 @@ return view.extend({
 					});
 					return E('label', { 'class': 'zmesh-day' }, [ chk, wl.t ]);
 				});
+				var endInput = E('input', {
+					'class': 'zmesh-input zmesh-input-sm',
+					'type': 'time',
+					'value': tr.end,
+					'disabled': (disAttr || tr.scope === 'reboot') ? 'disabled' : null,
+					'change': function() { tr.end = this.value; }
+				});
 				return E('tr', {}, [
 					E('td', {}, E('input', { 'type': 'checkbox', 'checked': tr.enabled ? 'checked' : null, 'disabled': disAttr, 'change': function() { tr.enabled = this.checked; } })),
-					E('td', {}, E('select', { 'class': 'zmesh-select zmesh-select-sm', 'disabled': disAttr, 'change': function() { tr.scope = this.value; } }, [
-						E('option', { 'value': 'all', 'selected': tr.scope !== 'guest' ? 'selected' : null }, '全网前传 Wi-Fi'),
-						E('option', { 'value': 'guest', 'selected': tr.scope === 'guest' ? 'selected' : null }, '仅访客 Wi-Fi')
+					E('td', {}, E('select', {
+						'class': 'zmesh-select zmesh-select-sm',
+						'disabled': disAttr,
+						'change': function() {
+							tr.scope = this.value;
+							if (this.value === 'reboot')
+								endInput.setAttribute('disabled', 'disabled');
+							else if (!disAttr)
+								endInput.removeAttribute('disabled');
+						}
+					}, [
+						E('option', { 'value': 'led', 'selected': tr.scope === 'led' ? 'selected' : null }, '全网面板指示灯夜间关闭'),
+						E('option', { 'value': 'all', 'selected': tr.scope === 'all' ? 'selected' : null }, '全网前传 Wi-Fi 静音'),
+						E('option', { 'value': 'guest', 'selected': tr.scope === 'guest' ? 'selected' : null }, '仅访客 Wi-Fi 静音'),
+						E('option', { 'value': 'reboot', 'selected': tr.scope === 'reboot' ? 'selected' : null }, '定时重启维护 (仅按开始时间)')
 					])),
 					E('td', {}, E('input', { 'class': 'zmesh-input zmesh-input-sm', 'type': 'time', 'value': tr.start, 'disabled': disAttr, 'change': function() { tr.start = this.value; } })),
-					E('td', {}, E('input', { 'class': 'zmesh-input zmesh-input-sm', 'type': 'time', 'value': tr.end, 'disabled': disAttr, 'change': function() { tr.end = this.value; } })),
+					E('td', {}, endInput),
 					E('td', {}, E('div', { 'class': 'zmesh-days' }, dayBoxes)),
 					E('td', {}, !isAgent ? E('button', { 'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger', 'type': 'button', 'click': function() { timerState.splice(idx, 1); renderTimers(); } }, '删除') : '-')
 				]);
@@ -127,8 +147,8 @@ return view.extend({
 				E('table', { 'class': 'zmesh-table' }, [
 					E('thead', {}, E('tr', {}, [
 						E('th', {}, '启用'),
-						E('th', {}, '静音范围'),
-						E('th', {}, '关闭时间'),
+						E('th', {}, '计划类型'),
+						E('th', {}, '开始 / 触发时间'),
 						E('th', {}, '恢复时间'),
 						E('th', {}, '重复星期'),
 						E('th', {}, '操作')
@@ -173,17 +193,17 @@ return view.extend({
 		function addAclMac(raw) {
 			var m = String(raw || '').trim().toLowerCase();
 			if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(m)) {
-				ui.addNotification(null, E('p', {}, '请输入合法的 6 字节十六进制 MAC 地址（如 aa:bb:cc:dd:ee:ff）'), 'warning');
+				ui.addTimeLimitedNotification(null, E('p', {}, '请输入合法的 6 字节十六进制 MAC 地址（如 aa:bb:cc:dd:ee:ff）'), 3500, 'warning');
 				return;
 			}
 			if ((parseInt(m.slice(0, 2), 16) & 1) !== 0 || m === '00:00:00:00:00:00') {
-				ui.addNotification(null, E('p', {}, '不可添加组播、广播或全零 MAC 地址'), 'warning');
+				ui.addTimeLimitedNotification(null, E('p', {}, '不可添加组播、广播或全零 MAC 地址'), 3500, 'warning');
 				return;
 			}
 			if (aclMacs.indexOf(m) >= 0)
 				return;
 			if (aclMacs.length >= 32) {
-				ui.addNotification(null, E('p', {}, 'MAC 访问控制列表最多支持 32 个终端'), 'warning');
+				ui.addTimeLimitedNotification(null, E('p', {}, 'MAC 访问控制列表最多支持 32 个终端'), 3500, 'warning');
 				return;
 			}
 			aclMacs.push(m);
@@ -279,7 +299,7 @@ return view.extend({
 				}).then(function(r) {
 					saveAdvBtn.removeAttribute('disabled');
 					if (r && r.ok === false)
-						ui.addNotification(null, E('p', {}, r.error), 'danger');
+						ui.addTimeLimitedNotification(null, E('p', {}, r.error), 4000, 'danger');
 					else
 						ui.addTimeLimitedNotification(null, E('p', {}, '漫游参数、原厂安全门控、定时计划与 MAC 访问控制已保存并同步'), 3000, 'notice');
 				}).catch(function() {
@@ -298,7 +318,7 @@ return view.extend({
 				api.meshAction({ cmd: 'oem_sniff', seconds: 30 }).then(function(r) {
 					sniffBtn.removeAttribute('disabled');
 					if (r && r.ok === false) {
-						ui.addNotification(null, E('p', {}, r.error || '开启嗅探失败'), 'danger');
+						ui.addTimeLimitedNotification(null, E('p', {}, r.error || '开启嗅探失败'), 4000, 'danger');
 						return;
 					}
 					ui.addTimeLimitedNotification(null, E('p', {}, '已开启 30 秒原厂 L2 握手与空口 IE 0xDD 脱敏嗅探'), 3000, 'notice');
@@ -319,27 +339,37 @@ return view.extend({
 			var info = d || {};
 			var entries = Array.isArray(info.entries) ? info.entries : [];
 			var airList = Array.isArray(info.air_candidates) ? info.air_candidates : [];
-			var statusPill = info.active ?
-				api.pill('accent', '嗅探采集中 · 剩余 ' + (info.remaining_sec || 0) + ' 秒') :
-				api.pill('muted', '待命模式（仅采集协议头摘要，零密钥/零私钥落盘）');
+			var statusPills = [
+				info.active ?
+					api.pill('accent', '嗅探采集中 · 剩余 ' + (info.remaining_sec || 0) + ' 秒') :
+					api.pill('muted', '待命模式（仅采集协议头摘要，零密钥/零私钥落盘）')
+			];
+			if ((info.tp_dec_ok || 0) > 0 || (info.tp_dec_fail || 0) > 0) {
+				statusPills.push(api.pill((info.tp_dec_fail || 0) > 0 ? 'warn' : 'ok',
+					'TPDS CCM 解密: ' + (info.tp_dec_ok || 0) + ' 帧 (分片重组 ' + (info.tp_dec_frag_ok || 0) + ' / 校验失败 ' + (info.tp_dec_fail || 0) + ')'));
+			}
+			if ((info.btm_report_ok || 0) > 0 || (info.btm_report_reject || 0) > 0) {
+				statusPills.push(api.pill('cyan',
+					'11v BTM 漫游回报: 成功 ' + (info.btm_report_ok || 0) + ' / 拒绝 ' + (info.btm_report_reject || 0)));
+			}
 
 			var frameBlock = entries.length ? E('div', { 'class': 'zmesh-table-wrap', 'style': 'margin-top:10px;' }, [
 				E('table', { 'class': 'zmesh-table' }, [
 					E('thead', {}, E('tr', {}, [
-						E('th', {}, '单调时钟 / 方向'),
+						E('th', {}, '距今时间 / 接口'),
 						E('th', {}, '对端 MAC'),
-						E('th', {}, '协议类型 / CMDU / WSC 步骤'),
-						E('th', {}, 'OUI / 脱敏摘要')
+						E('th', {}, '协议阶段'),
+						E('th', {}, '脱敏报文摘要')
 					])),
 					E('tbody', {}, entries.map(function(e) {
-						var protoDesc = String(e.proto || e.ethertype || '-') +
-							(e.cmdu_type ? (' · CMDU ' + e.cmdu_type) : '') +
-							(e.wsc_step ? (' · ' + e.wsc_step) : '');
-						var noteDesc = (e.vendor_oui ? ('[' + e.vendor_oui + '] ') : '') + String(e.note || e.summary || '-');
+						var ageDesc = (e.age_sec != null ? ('-' + e.age_sec + 's') : (e.ts_mono != null ? (e.ts_mono + 's') : '-')) +
+							(e.ifname ? (' · ' + e.ifname) : '');
+						var stageDesc = String(e.stage || e.proto || e.ethertype || '-');
+						var noteDesc = String(e.detail || e.note || e.summary || '-');
 						return E('tr', {}, [
-							E('td', { 'style': 'font-family:var(--zmesh-mono);' }, String(e.ts_mono != null ? (e.ts_mono + 's') : '-') + ' ' + String(e.dir || '')),
+							E('td', { 'style': 'font-family:var(--zmesh-mono);' }, ageDesc),
 							E('td', { 'style': 'font-family:var(--zmesh-mono);' }, String(e.src_mac || e.peer_mac || '-')),
-							E('td', { 'style': 'font-family:var(--zmesh-mono);' }, protoDesc),
+							E('td', { 'style': 'font-family:var(--zmesh-mono);' }, stageDesc),
 							E('td', {}, noteDesc)
 						]);
 					}))
@@ -369,7 +399,7 @@ return view.extend({
 			]) : E('div', { 'class': 'zmesh-sub', 'style': 'margin-top:8px;' }, '暂未扫描到处于待配网广播状态的原厂子路由空口信标（支持 TP-Link 易展、标准 EasyMesh 及通用 L2 OUI 信标）。');
 
 			dom.content(diagHost, E('div', {}, [
-				E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [ statusPill ]),
+				E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, statusPills),
 				frameBlock,
 				airBlock
 			]));
@@ -438,8 +468,8 @@ return view.extend({
 			E('div', { 'class': 'zmesh-card' }, [
 				E('div', { 'class': 'zmesh-head' }, [
 					E('div', {}, [
-						E('h3', { 'class': 'zmesh-title' }, 'Wi-Fi 定时静音计划（支持跨午夜时段）'),
-						E('div', { 'class': 'zmesh-sub' }, '适合夜间定时关闭 Wi-Fi 或仅关闭访客网络；无线回程接口保持在线确保次日准时自动唤醒')
+						E('h3', { 'class': 'zmesh-title' }, '全网夜间灯光、Wi-Fi 定时静音与维护计划（支持跨午夜时段）'),
+						E('div', { 'class': 'zmesh-sub' }, '支持全网指示灯夜间自动熄灭（ZWRT + 中兴 + TP-Link 易展同步）、Wi-Fi 定时休眠与定时重启维护')
 					]),
 					addTimerBtn
 				]),

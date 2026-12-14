@@ -30,9 +30,12 @@ function calc_wifi_cfg_hash(cfg) {
 		       (cfg?.smart_connect ? key_2g : ('' + ((cfg?.key_5g != null) ? cfg.key_5g : key_2g)));
 	const ssid_5gh = '' + (cfg?.ssid_5gh || ssid_5g);
 	const key_5gh = '' + ((cfg?.key_5gh != null) ? cfg.key_5gh : key_5g);
-	const raw = sprintf('%s|%s|%s|%s|%s|%s|%s|%s|%d',
+	const iot_s = cfg?.iot_enabled ? ('' + (cfg?.iot_ssid || '')) : '';
+	const iot_k = cfg?.iot_enabled ? ('' + (cfg?.iot_key || '')) : '';
+	const raw = sprintf('%s|%s|%s|%s|%s|%s|%s|%s|%d|%d|%s|%s',
 		ssid_2g, key_2g, enc_2g, ssid_5g, key_5g, enc_5g,
-		ssid_5gh, key_5gh, cfg?.mlo_enable ? 1 : 0);
+		ssid_5gh, key_5gh, cfg?.mlo_enable ? 1 : 0,
+		cfg?.wifi5_compat ? 1 : 0, iot_s, iot_k);
 
 	let h = 0x811c9dc5;
 	for (let i = 0; i < length(raw); i++) {
@@ -93,7 +96,16 @@ function classify_oui(bssid) {
 	return 'Unknown';
 }
 
-function parse_iw_scan_output(raw, scan_ifname) {
+function freq_to_channel(freq) {
+	const f = +(freq || 0);
+	if (f == 2484) return 14;
+	if (f >= 2412 && f <= 2472) return int((f - 2407) / 5);
+	if (f >= 5000 && f < 5925) return int((f - 5000) / 5);
+	if (f >= 5955) return int((f - 5950) / 5);
+	return 0;
+}
+
+function parse_iw_scan_output(raw, scan_ifname, bss_sink) {
 	const results = [];
 	if (!raw || !length(raw))
 		return results;
@@ -102,6 +114,20 @@ function parse_iw_scan_output(raw, scan_ifname) {
 	const flush_cur = () => {
 		if (!cur)
 			return;
+		const ch = freq_to_channel(cur.freq);
+		const band_s = (cur.freq >= 5925) ? '6g' : ((cur.freq >= 4900) ? '5g' : '2g');
+		if (type(bss_sink) == 'array' && length(bss_sink) < 96 &&
+		    (length(cur.ssid || '') > 0 || cur.vendor != 'Unknown')) {
+			push(bss_sink, {
+				bssid: cur.bssid,
+				ssid: cur.ssid || '',
+				freq: cur.freq || 0,
+				channel: ch,
+				band: band_s,
+				signal: cur.signal ?? -75,
+				vendor: cur.vendor
+			});
+		}
 		let candidate_type = '';
 		if ((cur.has_tplink_oui || cur.vendor == 'TP-Link') && (cur.wps_pbc || cur.has_wfa_map)) {
 			candidate_type = 'tplink_easymesh';
@@ -117,7 +143,8 @@ function parse_iw_scan_output(raw, scan_ifname) {
 				bssid: cur.bssid,
 				ssid: cur.ssid || '',
 				freq: cur.freq || 0,
-				band: (cur.freq >= 4900) ? '5g' : '2g',
+				channel: ch,
+				band: band_s,
 				signal: cur.signal ?? -75,
 				vendor: cur.vendor,
 				candidate_type: candidate_type,
@@ -202,7 +229,9 @@ function discover_scan_ifaces() {
 
 function run_air_survey() {
 	const candidates = [];
+	const bsss = [];
 	const seen = {};
+	const seen_bss = {};
 	const up = readfile('/proc/uptime');
 	const ts = up ? int(split(up, /[ .]/)[0]) : time();
 
@@ -213,11 +242,18 @@ function run_air_survey() {
 				continue;
 			const out = fp.read('all') || '';
 			fp.close();
-			for (let c in parse_iw_scan_output(out, ifn)) {
+			const raw_bsss = [];
+			for (let c in parse_iw_scan_output(out, ifn, raw_bsss)) {
 				const k = `${c.bssid}|${c.candidate_type}`;
 				if (!seen[k]) {
 					seen[k] = true;
 					push(candidates, c);
+				}
+			}
+			for (let b in raw_bsss) {
+				if (!seen_bss[b.bssid] && length(bsss) < 64) {
+					seen_bss[b.bssid] = true;
+					push(bsss, b);
 				}
 			}
 		}
@@ -226,7 +262,8 @@ function run_air_survey() {
 	const payload = {
 		ts_mono: ts,
 		count: length(candidates),
-		candidates: candidates
+		candidates: candidates,
+		bsss: bsss
 	};
 	writefile(SURVEY_OUT_TMP, sprintf('%J\n', payload));
 	rename(SURVEY_OUT_TMP, SURVEY_OUT_PATH);
