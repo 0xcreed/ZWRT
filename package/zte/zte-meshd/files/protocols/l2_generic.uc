@@ -96,6 +96,45 @@ function classify_oui(bssid) {
 	return 'Unknown';
 }
 
+function is_laa_or_mcast_mac(mac) {
+	const p = split(lc('' + (mac || '')), ':');
+	if (length(p) != 6)
+		return true;
+	const b0 = hex(p[0]);
+	if (b0 == null)
+		return true;
+	return ((b0 & 0x03) != 0);
+}
+
+function classify_wired_router_hostname(hname) {
+	const s = trim('' + (hname || ''));
+	if (!length(s))
+		return '';
+	/* Explicitly reject consumer phones, tablets, laptops, wearables, IoT & USB NICs */
+	if (match(s, /(iPhone|iPad|MacBook|Android|Phone|Watch|Band|Buds|Pad|Book|Laptop|Desktop|Printer|Camera|PlayStation|Xbox|Switch)/i) != null)
+		return '';
+	if (match(s, /^(Redmi|Xiaomi|HUAWEI|HONOR|ZTE)[-_](K[0-9]|Note|Turbo|Mate|Pura|Nova|Magic|Play|Civi|Mix|Ultra|Axon|Nubia|P[0-9]|S[0-9]|V[0-9]|X[0-9]{2}|[0-9]{1,2}([A-Za-z_-]|$))/i) != null)
+		return '';
+	if (match(s, /^TL-(WN|WDN|UE)[0-9A-Za-z_-]*/i) != null)
+		return '';
+	/* Strict wired router / AP model patterns (POSIX ERE compatible) */
+	if (match(s, /^(XiaoQiang|MiWiFi-[0-9A-Za-z_-]+|MiRouter[0-9A-Za-z_-]*|(Redmi|Xiaomi)[-_](AX|BE|AC|WR|CR|RA|RB|RD|RM|R[0-9]|Mesh|Router)[0-9A-Za-z_-]*)$/i) != null)
+		return 'Xiaomi';
+	if (match(s, /^(TL-[0-9A-Za-z_-]+|Archer[0-9A-Za-z_-]*|Deco[0-9A-Za-z_-]*|(XDR|7DR|XAP|WDR)[0-9]{3,4}[0-9A-Za-z_-]*)$/i) != null)
+		return 'TP-Link';
+	if (match(s, /^(HUAWEI|HONOR)[-_](AX|BE|WS|TC|Q[0-9]|H[0-9]|XD|CD|Router|Mesh)[0-9A-Za-z_-]*$/i) != null)
+		return 'Huawei';
+	if (match(s, /^(RT-[0-9A-Za-z_-]+|ZenWiFi[0-9A-Za-z_-]*|(GT|TUF)-(AX|BE|AC)[0-9A-Za-z_-]*|ROG-Rapture[0-9A-Za-z_-]*)$/i) != null)
+		return 'ASUS';
+	if (match(s, /^H3C[-_](NX|BX|TX|Magic|GR|ER|WA|MSG|Mini)[0-9A-Za-z_-]*$/i) != null)
+		return 'H3C';
+	if (match(s, /^(ZXHN[0-9A-Za-z_-]*|ZTE[-_](AX|BE|E[0-9]|F[0-9]|G[0-9]|SR|SG|Router)[0-9A-Za-z_-]*)$/i) != null)
+		return 'ZTE';
+	if (match(s, /^(Ruijie|Reyee)[-_](RG|EW|EG|E[0-9]|X[0-9]|M[0-9]|Router)[0-9A-Za-z_-]*$/i) != null)
+		return 'Ruijie';
+	return '';
+}
+
 function freq_to_channel(freq) {
 	const f = +(freq || 0);
 	if (f == 2484) return 14;
@@ -274,6 +313,8 @@ export default {
 	SURVEY_OUT_PATH,
 	calc_wifi_cfg_hash,
 	classify_oui,
+	is_laa_or_mcast_mac,
+	classify_wired_router_hostname,
 	parse_iw_scan_output,
 	run_air_survey
 };
