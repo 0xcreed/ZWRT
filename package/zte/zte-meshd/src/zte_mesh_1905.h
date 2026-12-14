@@ -84,7 +84,11 @@
 #define TLV_MAP_AP_OPERATIONAL_BSS	0x83U
 #define TLV_MAP_ASSOCIATED_CLIENTS	0x84U
 #define TLV_MAP_AP_RADIO_BASIC_CAP	0x85U
+#define TLV_MAP_AP_HT_CAP		0x86U
+#define TLV_MAP_AP_VHT_CAP		0x87U
+#define TLV_MAP_AP_HE_CAP		0x88U
 #define TLV_MAP_CLIENT_ASSOC_EVENT	0x86U
+#define TLV_MAP_AP_WIFI7_EHT_CAP	0xE7U
 #define TLV_MAP_STEERING_POLICY		0x89U
 #define TLV_MAP_METRIC_REPORTING_POLICY	0x8AU
 #define TLV_MAP_CHANNEL_PREFERENCE	0x8BU
@@ -153,6 +157,7 @@ struct i1905_peer_radio {
 	uint8_t channel;
 	uint8_t txpower;
 	uint16_t bw_mhz;
+	uint8_t wifi_gen;	/* 0 = unknown, 4..7 = Wi-Fi 4..7 */
 };
 
 struct i1905_peer_bss {
@@ -245,6 +250,7 @@ struct i1905_peer {
 	char tp_dev_json[1536];
 	char tp_led_json[384];
 	char tp_port_json[2560];
+	char tp_wlan_json[1536];
 	char tp_sta_json[4096];
 	char tp_hosts_json[6144];
 };
@@ -397,6 +403,7 @@ struct i1905_ctx {
 	/* Static zero-stack decryption & fragment reassembly scratchpad (V5-002) */
 	uint8_t rx_dec_buf[I1905_MAX_CMDU_LEN];
 	uint8_t rx_reasm_pkt[I1905_MAX_CMDU_LEN + 16U];
+	uint8_t tp_sub6a_buf[I1905_MAX_CMDU_LEN];
 
 	struct i1905_peer peers[I1905_MAX_PEERS];
 	struct i1905_frag_slot frags[8];

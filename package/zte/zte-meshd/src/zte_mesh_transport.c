@@ -1699,6 +1699,7 @@ static int net_peers_1905(struct ubus_context *ctx, struct ubus_object *obj,
 			blobmsg_add_u32(&b, "channel", p->radios[r].channel);
 			blobmsg_add_u32(&b, "txpower", p->radios[r].txpower);
 			blobmsg_add_u32(&b, "bw_mhz", p->radios[r].bw_mhz);
+			blobmsg_add_u32(&b, "wifi_gen", p->radios[r].wifi_gen);
 			blobmsg_close_table(&b, rt);
 		}
 		blobmsg_close_array(&b, rarr);
@@ -1828,6 +1829,8 @@ static int net_peers_1905(struct ubus_context *ctx, struct ubus_object *obj,
 			blobmsg_add_string(&b, "tp_led_json", p->tp_led_json);
 		if (p->tp_port_json[0])
 			blobmsg_add_string(&b, "tp_port_json", p->tp_port_json);
+		if (p->tp_wlan_json[0])
+			blobmsg_add_string(&b, "tp_wlan_json", p->tp_wlan_json);
 		if (p->tp_sta_json[0])
 			blobmsg_add_string(&b, "tp_sta_json", p->tp_sta_json);
 		if (p->tp_hosts_json[0])

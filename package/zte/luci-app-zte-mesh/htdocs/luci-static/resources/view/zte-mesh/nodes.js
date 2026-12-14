@@ -66,7 +66,8 @@ return view.extend({
 			});
 			var htSel = E('select', { 'class': 'zmesh-select' }, htOpts);
 
-			var pwrIn = E('input', { 'class': 'zmesh-input', 'type': 'number', 'min': '1', 'max': '30', 'value': curOv[k + '_txpower'] ? String(curOv[k + '_txpower']) : '', 'placeholder': '留空保持默认 (' + (r.txpower || 20) + ' dBm)' });
+			var pwrDefTxt = r.txpower_label ? r.txpower_label : ((r.txpower && Number(r.txpower) > 0) ? (r.txpower + ' dBm') : '自动功率');
+			var pwrIn = E('input', { 'class': 'zmesh-input', 'type': 'number', 'min': '1', 'max': '30', 'value': curOv[k + '_txpower'] ? String(curOv[k + '_txpower']) : '', 'placeholder': '留空保持默认 (' + pwrDefTxt + ')' });
 			var biIn = E('input', { 'class': 'zmesh-input', 'type': 'number', 'min': '40', 'max': '1000', 'value': curOv[k + '_beacon_int'] ? String(curOv[k + '_beacon_int']) : '', 'placeholder': '留空跟随全局 (默认 100 ms)' });
 
 			bandControls[k] = { dis: disChk, ch: chSel, ht: htSel, pwr: pwrIn, bi: biIn };
@@ -213,7 +214,8 @@ return view.extend({
 				detailLine = (n.radios || []).map(function(r) {
 					var bTag = (r.subband === '5gh') ? '5G-H' : ((r.subband === '5gl') ? '5G-L' : String(r.band || '2g').toUpperCase());
 					var utilStr = (r.chan_util_pct && Number(r.chan_util_pct) > 0) ? (' · 负载 ' + r.chan_util_pct + '%') : '';
-					return bTag + ': ' + (r.disabled ? '已关闭' : ('CH ' + r.channel + ' · ' + r.htmode + ' · ' + r.txpower + 'dBm' + utilStr));
+					var pwrStr = r.txpower_label ? r.txpower_label : ((r.txpower && Number(r.txpower) > 0) ? (r.txpower + 'dBm') : '自动功率');
+					return bTag + ': ' + (r.disabled ? '已关闭' : ('CH ' + r.channel + ' · ' + r.htmode + ' · ' + pwrStr + utilStr));
 				}).join('  |  ') || '等待节点上报无线射频能力...';
 			}
 

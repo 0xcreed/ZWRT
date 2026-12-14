@@ -996,7 +996,8 @@ static void peer_update_sta_metric(struct i1905_peer *peer, const uint8_t sta_ma
 		return;
 	for (uint8_t i = 0; i < peer->sta_count; i++) {
 		if (memcmp(peer->sta_macs[i], sta_mac, 6) == 0) {
-			peer->sta_rssi[i] = rssi_dbm;
+			if (rssi_dbm < 0)
+				peer->sta_rssi[i] = rssi_dbm;
 			peer->sta_rx_mbps[i] = rx_mbps;
 			peer->sta_tx_mbps[i] = tx_mbps;
 			return;
@@ -3667,6 +3668,22 @@ static bool cmdu_check_and_record_dedup(struct i1905_ctx *ctx,
 }
 
 /* Parse TLV 0x96 Associated STA Link Metrics inside CMDU 0x800C / 0x800E (S1-PRE-09) */
+static uint16_t norm_1905_rate_mbps(uint32_t raw)
+{
+	/*
+	 * WFA Multi-AP §17.2.24 specifies Kbps (e.g. 2402000 for 2402 Mbps), while
+	 * several OEM agents emit Mbps directly (e.g. 2402). Convert >100000 as Kbps,
+	 * and reject impossible Wi-Fi PHY values (>11520 Mbps, 4x4 EHT320 max).
+	 */
+	if (raw == 0U || raw == 0xFFFFFFFFU)
+		return 0U;
+	if (raw > 100000U) {
+		uint32_t mbps = (raw + 500U) / 1000U;
+		return (mbps <= 11520U) ? (uint16_t)mbps : 0U;
+	}
+	return (raw <= 11520U) ? (uint16_t)raw : 0U;
+}
+
 static void parse_sta_link_metrics_tlvs(struct i1905_peer *peer,
 					const uint8_t *tlvs, size_t tlvs_len)
 {
@@ -3681,18 +3698,43 @@ static void parse_sta_link_metrics_tlvs(struct i1905_peer *peer,
 			break;
 		const uint8_t *v = tlvs + p + 3U;
 		if (t == TLV_MAP_ASSOC_STA_LINK_METRICS && l >= 7U) {
-			const uint8_t *sta_mac = v;
-			uint8_t nbss = v[6];
-			if (nbss >= 1U && 7U + 19U <= l) {
-				uint32_t dl_mbps = rd_be32(v + 7U + 10U);
-				uint32_t ul_mbps = rd_be32(v + 7U + 14U);
-				uint8_t rcpi = v[7U + 18U];
-				int rssi = ((int)rcpi / 2) - 110;
-				if (rssi < -105) rssi = -105;
-				if (rssi > -15)  rssi = -15;
-				uint16_t tx_m = (dl_mbps > 65000U) ? 65000U : (uint16_t)dl_mbps;
-				uint16_t rx_m = (ul_mbps > 65000U) ? 65000U : (uint16_t)ul_mbps;
-				peer_update_sta_metric(peer, sta_mac, (int8_t)rssi, rx_m, tx_m);
+			/*
+			 * Standard WFA emits one TLV 0x96 per STA; TP-Link packs multiple
+			 * consecutive [6B STA][1B nbss][nbss * 19B] entries inside one TLV 0x96.
+			 */
+			size_t off = 0;
+			while (off + 7U <= l) {
+				const uint8_t *sta_mac = v + off;
+				uint8_t nbss = v[off + 6U];
+				size_t rec_len = 7U + (size_t)nbss * 19U;
+				if (nbss == 0U || off + rec_len > l)
+					break;
+				const uint8_t *b0 = v + off + 7U;
+				uint32_t dl_raw = rd_be32(b0 + 10U);
+				uint32_t ul_raw = rd_be32(b0 + 14U);
+				uint8_t rcpi = b0[18U];
+				uint16_t dl_m = norm_1905_rate_mbps(dl_raw);
+				uint16_t ul_m = norm_1905_rate_mbps(ul_raw);
+				int8_t rssi_dbm = 0;
+
+				/*
+				 * Live capture on TP-Link TL-7DR6430 proves TLV 0x96 ul_raw carries
+				 * exact PHY Mbps (e.g. 2402/2162/1633), whereas dl_raw holds garbage
+				 * 16-bit values (0x03bc..0xeccf) and rcpi wraps erratically (0x08/0xfe).
+				 * Rely on TPDS hosts_info for TP-Link RSSI & suppress corrupted dl_raw.
+				 */
+				if (peer->is_tplink_ez) {
+					if (dl_raw > 4804U || (ul_m > 0U && dl_m > (uint16_t)(ul_m * 2U + 500U)))
+						dl_m = 0U;
+					rssi_dbm = 0;
+				} else if (rcpi >= 1U && rcpi <= 220U) {
+					int rssi = ((int)rcpi / 2) - 110;
+					if (rssi < -105) rssi = -105;
+					if (rssi > -15)  rssi = -15;
+					rssi_dbm = (int8_t)rssi;
+				}
+				peer_update_sta_metric(peer, sta_mac, rssi_dbm, ul_m, dl_m);
+				off += rec_len;
 			}
 		}
 		p += 3U + l;
@@ -4134,32 +4176,80 @@ static uint16_t opclass_to_bw_mhz(uint8_t opcls)
 	}
 }
 
+static int score_ie_chain_start(const uint8_t *buf, size_t len, size_t start)
+{
+	if (start + 2U > len)
+		return -1;
+	int score = 0, cnt = 0;
+	bool saw_ssid = false, saw_rates = false, saw_cap = false;
+	size_t i = start;
+
+	while (i + 2U <= len) {
+		uint8_t eid = buf[i];
+		uint8_t elen = buf[i + 1U];
+		if (i + 2U + elen > len) {
+			/* Allow a single truncated trailing IE (e.g. TP-Link 155B TLV 0x91 cap) */
+			if (cnt >= 3 && (eid == 255U || eid == 221U || eid == 191U || eid == 45U))
+				score += 2;
+			else
+				score -= 6;
+			break;
+		}
+		cnt++;
+		if (eid == 0U && elen <= 32U) { saw_ssid = true; score += 4; }
+		else if (eid == 1U && elen >= 1U && elen <= 16U) { saw_rates = true; score += 4; }
+		else if (eid == 48U && elen >= 18U) { score += 3; }
+		else if (eid == 45U && elen == 26U) { saw_cap = true; score += 5; }
+		else if (eid == 191U && elen == 12U) { saw_cap = true; score += 5; }
+		else if (eid == 255U && elen >= 2U) { saw_cap = true; score += 5; }
+		i += 2U + elen;
+	}
+	if (i == len && cnt >= 2)
+		score += 4;
+	if (!saw_ssid && !saw_rates && !saw_cap)
+		return -1;
+	return score;
+}
+
 static void parse_client_cap_ies(const uint8_t *buf, size_t len,
 				 uint8_t *gen_out, uint8_t *kv_out)
 {
+	static const size_t cands[] = { 4U, 10U, 0U };
 	size_t start = 0;
+	int best_score = -1;
 	uint8_t gen = 0, kv = 0;
 
 	/*
-	 * WFA Multi-AP §17.2.19 TLV 0x91 carries the body of the most recent
-	 * (Re)Association Request frame: AssocReq has a 4B fixed header
-	 * (CapInfo[2] + ListenInt[2]), ReAssocReq has a 10B fixed header
-	 * (+ CurrentAP[6]), and some OEM agents strip the fixed header.
+	 * WFA Multi-AP §17.2.19 TLV 0x91 (after stripping the leading 1B Result Code)
+	 * carries the (Re)Association Request frame body: 4B AssocReq fixed header,
+	 * 10B ReAssocReq fixed header, or 0B when stripped. Apple STAs prepend a
+	 * Vendor IE (0xDD) before SSID (0x00), so score the entire IE chain instead
+	 * of assuming SSID is first.
 	 */
-	if (len >= 6U && buf[4] == 0x00U && buf[5] <= 32U && 6U + buf[5] <= len)
-		start = 4U;
-	else if (len >= 12U && buf[10] == 0x00U && buf[11] <= 32U && 12U + buf[11] <= len)
-		start = 10U;
-	else if (len >= 2U && buf[0] == 0x00U && buf[1] <= 32U && 2U + buf[1] <= len)
-		start = 0U;
-	else if (len > 4U)
-		start = 4U;
+	for (size_t ci = 0; ci < sizeof(cands) / sizeof(cands[0]); ci++) {
+		int sc = score_ie_chain_start(buf, len, cands[ci]);
+		if (sc > best_score) {
+			best_score = sc;
+			start = cands[ci];
+		}
+	}
+	if (best_score < 0)
+		start = (len > 4U) ? 4U : 0U;
 
 	for (size_t i = start; i + 2U <= len; ) {
 		uint8_t eid = buf[i];
 		uint8_t elen = buf[i + 1U];
-		if (i + 2U + elen > len)
+		if (i + 2U + elen > len) {
+			/* Recover truncated trailing Extension IE (255 + ext_id) before stopping */
+			if (eid == 255U && i + 3U <= len) {
+				uint8_t ext_id = buf[i + 2U];
+				if (ext_id == 35U && gen < 6U)
+					gen = 6U;
+				else if ((ext_id == 108U || ext_id == 107U) && gen < 7U)
+					gen = 7U;
+			}
 			break;
+		}
 		const uint8_t *ev = buf + i + 2U;
 		if (eid == 45U && elen >= 26U && gen < 4U) {
 			gen = 4U; /* HT -> Wi-Fi 4 */
@@ -4177,7 +4267,7 @@ static void parse_client_cap_ies(const uint8_t *buf, size_t len,
 		}
 		i += 2U + elen;
 	}
-	*gen_out = gen ? gen : 4U;
+	*gen_out = gen;
 	*kv_out = kv;
 }
 
@@ -4483,6 +4573,8 @@ static void tp_handle_vendor_sub(struct i1905_ctx *ctx, struct i1905_peer *peer,
 			}
 		} else if (strcmp(rid, "port_get") == 0) {
 			(void)store_sanitized_json_utf8(js_raw, jlen, peer->tp_port_json, sizeof(peer->tp_port_json));
+		} else if (strcmp(rid, "wlan_get") == 0) {
+			(void)store_sanitized_json_utf8(js_raw, jlen, peer->tp_wlan_json, sizeof(peer->tp_wlan_json));
 		} else if (strcmp(rid, "sta_mapd") == 0 || strcmp(rid, "sta_mapd_2") == 0) {
 			if (strcmp(rid, "sta_mapd") == 0 &&
 			    !memmem(js, jlen, "wlan_sta_list_2g", 16) &&
@@ -4799,9 +4891,57 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 								pe->is_uplink = true;
 						}
 					} else if ((mtype_if >> 8) == 0x01U && !is_zero_mac(if_mac)) {
-						/* IEEE 802.11 media_type: 0x0100/0101/0103=2.4G/5G hint */
-						if (mtype_if == 0x0101U || mtype_if == 0x0104U || mtype_if == 0x0105U)
+						/*
+						 * IEEE 1905.1 Table 6-13/6-14 Wi-Fi Media-Specific Info (10B):
+						 * [0..5] Network Membership (BSSID), [6] Role (0x00=AP),
+						 * [7] AP Channel Bandwidth (0=20,1=40,2=80,3=160,4=80+80,5=320),
+						 * [8] Channel Center Freq Seg 0 / Operating Channel, [9] Seg 1.
+						 */
+						uint8_t ch1 = 0U, role_if = 0xFFU;
+						uint16_t bw_if = 0U;
+						if (mspec_len >= 10U) {
+							const uint8_t *ms = v + q + 9U;
+							role_if = ms[6];
+							ch1 = ms[8];
+							switch (ms[7]) {
+							case 0U: bw_if = 20U; break;
+							case 1U: bw_if = 40U; break;
+							case 2U: bw_if = 80U; break;
+							case 3U: case 4U: bw_if = 160U; break;
+							case 5U: bw_if = 320U; break;
+							default: bw_if = 0U; break;
+							}
+						}
+						uint8_t wband = (ch1 >= 36U && ch1 <= 177U) ? 1U :
+								((ch1 >= 1U && ch1 <= 14U) ? 0U :
+								 ((mtype_if == 0x0101U || mtype_if == 0x0104U ||
+								   mtype_if == 0x0105U || mtype_if == 0x0109U) ? 1U : 0U));
+						if (role_if == 0x00U && (ch1 > 0U || bw_if > 0U)) {
+							bool matched = false;
+							for (uint8_t r = 0; r < peer->radio_count; r++) {
+								if (memcmp(peer->radios[r].ruid, if_mac, 6U) == 0) {
+									if (ch1 > 0U)
+										peer->radios[r].channel = ch1;
+									if (bw_if > 0U && ((wband == 0U && bw_if <= 40U) || (wband > 0U && bw_if <= 320U)))
+										peer->radios[r].bw_mhz = bw_if;
+									matched = true;
+									break;
+								}
+							}
+							if (!matched) {
+								for (uint8_t r = 0; r < peer->radio_count; r++) {
+									if (peer->radios[r].band == wband) {
+										if (ch1 > 0U && peer->radios[r].channel == 0U)
+											peer->radios[r].channel = ch1;
+										if (bw_if > 0U && ((wband == 0U && bw_if <= 40U) || (wband > 0U && bw_if <= 320U)))
+											peer->radios[r].bw_mhz = bw_if;
+										break;
+									}
+								}
+							}
+						} else if (mtype_if == 0x0101U || mtype_if == 0x0104U || mtype_if == 0x0105U) {
 							peer_learn_radio(peer, if_mac, 1U, false);
+						}
 					}
 					q += 9U + mspec_len;
 				}
@@ -5273,6 +5413,10 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 				if (t == TLV_MAP_AP_METRICS && l >= 9U) {
 					uint8_t util = (uint8_t)(((uint16_t)v[6] * 100U) / 255U);
 					uint16_t acnt = rd_be16(v + 7U);
+					/* TP-Link EasyMesh emits Number of STAs in little-endian (e.g. 03 00 -> 3) */
+					if ((peer->is_tplink_ez && v[7] <= 128U && v[8] == 0U) ||
+					    (acnt > 255U && (acnt & 0x00FFU) == 0U && v[7] <= 128U))
+						acnt = (uint16_t)v[7] | ((uint16_t)v[8] << 8);
 					for (uint8_t b = 0; b < peer->bssid_count && b < I1905_MAX_PEER_BSSIDS; b++) {
 						if (memcmp(peer->bss_detail[b].bssid, v, 6U) == 0) {
 							peer->bss_detail[b].chan_util_pct = util;
@@ -5409,6 +5553,51 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 							break;
 						}
 					}
+				} else if (t == TLV_MAP_AP_HT_CAP && l >= 7U) {
+					for (uint8_t r = 0; r < peer->radio_count; r++) {
+						if (memcmp(peer->radios[r].ruid, v, 6U) == 0) {
+							if (peer->radios[r].wifi_gen < 4U)
+								peer->radios[r].wifi_gen = 4U;
+							if ((v[6] & 0x02U) && peer->radios[r].bw_mhz < 40U)
+								peer->radios[r].bw_mhz = 40U;
+							break;
+						}
+					}
+				} else if (t == TLV_MAP_AP_VHT_CAP && l >= 12U) {
+					uint16_t vbw = (v[11] & 0x30U) ? 160U : 80U;
+					for (uint8_t r = 0; r < peer->radio_count; r++) {
+						if (memcmp(peer->radios[r].ruid, v, 6U) == 0) {
+							if (peer->radios[r].wifi_gen < 5U)
+								peer->radios[r].wifi_gen = 5U;
+							if (vbw > peer->radios[r].bw_mhz)
+								peer->radios[r].bw_mhz = vbw;
+							break;
+						}
+					}
+				} else if (t == TLV_MAP_AP_HE_CAP && l >= 9U) {
+					uint8_t mcs_len = v[6];
+					uint16_t hbw = 0U;
+					if (7U + (size_t)mcs_len + 2U <= l) {
+						uint8_t f1 = v[7U + mcs_len + 1U];
+						if ((f1 & 0xC0U) != 0U || mcs_len >= 8U)
+							hbw = 160U;
+						else if (peer->radio_count > 0)
+							hbw = 80U;
+					}
+					for (uint8_t r = 0; r < peer->radio_count; r++) {
+						if (memcmp(peer->radios[r].ruid, v, 6U) == 0) {
+							if (peer->radios[r].wifi_gen < 6U)
+								peer->radios[r].wifi_gen = 6U;
+							if (peer->radios[r].band > 0U && hbw > peer->radios[r].bw_mhz)
+								peer->radios[r].bw_mhz = hbw;
+							break;
+						}
+					}
+				} else if (t == TLV_MAP_AP_WIFI7_EHT_CAP && l >= 39U) {
+					for (uint8_t r = 0; r < peer->radio_count; r++) {
+						if (memmem(v, l, peer->radios[r].ruid, 6U) != NULL)
+							peer->radios[r].wifi_gen = 7U;
+					}
 				} else if (t == TLV_MAP_DEVICE_INVENTORY && l >= 3U) {
 					/* TLV 0xD4: [0]=sn_len | sn | sw_len | sw_ver | exec_len | exec_env ... */
 					size_t q = 0;
@@ -5469,9 +5658,24 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 				p += 3U + l;
 			}
 			if (has_cinfo) {
-				if (cap_res == 0U && ies && ies_len >= 2U)
-					parse_client_cap_ies(ies, ies_len, &gen, &kv);
-				else
+				if (cap_res == 0U && ies && ies_len >= 2U) {
+					/*
+					 * WFA Multi-AP §17.2.19 TLV 0x91 starts with 1-byte Result Code
+					 * (0x00 = Success, 0x01 = Failure) followed by (Re)AssocReq body.
+					 */
+					const uint8_t *body_ies = ies;
+					size_t body_len = ies_len;
+					if (ies[0] == 0x00U && ies_len >= 6U) {
+						body_ies = ies + 1U;
+						body_len = ies_len - 1U;
+					} else if (ies[0] == 0x01U && ies_len <= 2U) {
+						body_ies = NULL;
+						body_len = 0U;
+					}
+					if (body_ies && body_len >= 2U)
+						parse_client_cap_ies(body_ies, body_len, &gen, &kv);
+				}
+				if (gen == 0U)
 					gen = 1U; /* mark queried/unavailable */
 				for (uint8_t s = 0; s < peer->sta_count; s++) {
 					if (memcmp(peer->sta_macs[s], c_sta, 6U) == 0) {
@@ -5522,6 +5726,8 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 		send_1905_ack(ctx, rx_ifindex, src_mac, mid);
 	} else if (mtype == CMDU_VENDOR_SPECIFIC) {
 		size_t p = 0;
+		size_t sub6a_len = 0;
+		unsigned int sub6a_cnt = 0;
 		while (p + 3U <= tlvs_len) {
 			uint8_t t = tlvs[p];
 			uint16_t l = rd_be16(tlvs + p + 1U);
@@ -5549,9 +5755,16 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 			    memcmp(v, TPLINK_1905_OUI, 3) == 0) {
 				uint8_t tp_sub = v[3];
 				uint16_t tp_sl = rd_be16(v + 4U);
-				if (6U + tp_sl <= l &&
-				    (tp_sub == 0x53U || tp_sub == 0x55U || tp_sub == 0x57U ||
-				     tp_sub == 0x60U || tp_sub == 0x62U || tp_sub == 0x6AU)) {
+				if (6U + tp_sl <= l && tp_sub == 0x6AU) {
+					/* Multi-fragment TPDS responses split one payload across multiple 0x6A TLVs */
+					if (sub6a_len + tp_sl <= sizeof(ctx->tp_sub6a_buf)) {
+						memcpy(ctx->tp_sub6a_buf + sub6a_len, v + 6U, tp_sl);
+						sub6a_len += tp_sl;
+						sub6a_cnt++;
+					}
+				} else if (6U + tp_sl <= l &&
+					   (tp_sub == 0x53U || tp_sub == 0x55U || tp_sub == 0x57U ||
+					    tp_sub == 0x60U || tp_sub == 0x62U)) {
 					tp_handle_vendor_sub(ctx, peer, rx_ifindex, rx_ifname,
 							     src_mac, mid, tp_sub,
 							     v + 6U, tp_sl, now_mono);
@@ -5656,6 +5869,11 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 				}
 			}
 			p += 3U + l;
+		}
+		if (sub6a_cnt > 0U && sub6a_len > 0U && sub6a_len <= 0xFFFFU) {
+			tp_handle_vendor_sub(ctx, peer, rx_ifindex, rx_ifname,
+					     src_mac, mid, 0x6AU,
+					     ctx->tp_sub6a_buf, (uint16_t)sub6a_len, now_mono);
 		}
 	}
 }
@@ -5965,18 +6183,15 @@ void i1905_periodic_tick(struct i1905_ctx *ctx, int64_t now_mono)
 					break;
 				case 2U:
 					tp_send_passthrough_ds(ctx, out_if, p->src_mac, "port_get",
-						"{\"method\":\"get\",\"port_manage\":{\"name\":\"dev_info\"}}");
+						"{\"method\":\"get\",\"port_manage\":{\"table\":\"dev_info\"}}");
 					break;
 				case 3U:
-					tp_send_passthrough_ds(ctx, out_if, p->src_mac,
-						p->tp_sta_no_guest ? "sta_mapd_2" : "sta_mapd",
-						p->tp_sta_no_guest ?
-						"{\"method\":\"get\",\"mapd\":{\"name\":[\"wlan_sta_list_2g\",\"wlan_sta_list_5g\"]}}" :
-						"{\"method\":\"get\",\"mapd\":{\"name\":[\"wlan_sta_list_2g\",\"wlan_sta_list_5g\",\"wlan_sta_list_guest\"]}}");
+					tp_send_passthrough_ds(ctx, out_if, p->src_mac, "wlan_get",
+						"{\"method\":\"get\",\"wireless\":{\"name\":[\"wlan_host_2g\",\"wlan_host_5g\"]}}");
 					break;
 				default:
 					tp_send_passthrough_ds(ctx, out_if, p->src_mac, "hosts_get",
-						"{\"method\":\"get\",\"hosts_info\":{\"name\":\"host_info\"}}");
+						"{\"method\":\"get\",\"hosts_info\":{\"table\":\"host_info\"}}");
 					break;
 				}
 			}
