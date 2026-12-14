@@ -594,17 +594,45 @@ const methods = {
 
 			const alias = clean_text(p.alias, 32);
 			const alias_only = !!p.alias_only;
+			const power_only = !!p.power_only;
 			const sec = `node_${replace(nid, /[^0-9a-zA-Z_]/g, '_')}`;
 			const uci = cursor();
 			uci.load('zte_mesh');
 			uci.set('zte_mesh', sec, 'node');
 			uci.set('zte_mesh', sec, 'node_id', nid);
-			if (length(alias) > 0)
-				uci.set('zte_mesh', sec, 'alias', alias);
-			else
-				uci.delete('zte_mesh', sec, 'alias');
+			if (!power_only) {
+				if (length(alias) > 0)
+					uci.set('zte_mesh', sec, 'alias', alias);
+				else
+					uci.delete('zte_mesh', sec, 'alias');
+			}
 
-			if (!alias_only) {
+			if (power_only) {
+				for (let b in [ '2g', '5g', '5gh', '6g' ]) {
+					const k = `band_${b}`;
+					const b_label = uc(b);
+					if (p[`${k}_power_level`] != null) {
+						const pl = lc(trim('' + p[`${k}_power_level`]));
+						if (length(pl) > 0 && !(pl in [ 'high', 'middle', 'low' ]))
+							return { ok: false, error: `${b_label} 信号强度档位无效` };
+						if (length(pl) > 0)
+							uci.set('zte_mesh', sec, `${k}_power_level`, pl);
+						else
+							uci.delete('zte_mesh', sec, `${k}_power_level`);
+					}
+					if (p[`${k}_txpower`] != null) {
+						const pwr_raw = trim('' + p[`${k}_txpower`]);
+						if (length(pwr_raw) > 0 && pwr_raw != '0') {
+							const pwr = +pwr_raw;
+							if (pwr < 1 || pwr > 30)
+								return { ok: false, error: `${b_label} 发射功率需在 1..30 dBm 之间` };
+							uci.set('zte_mesh', sec, `${k}_txpower`, '' + pwr);
+						} else {
+							uci.delete('zte_mesh', sec, `${k}_txpower`);
+						}
+					}
+				}
+			} else if (!alias_only) {
 				const ssid_ov = clean_text(p.ssid_override, 0);
 				if (length(ssid_ov) > 32)
 					return { ok: false, error: '单节点专属 SSID UTF-8 长度不能超过 32 字节' };
@@ -631,6 +659,16 @@ const methods = {
 					else
 						uci.delete('zte_mesh', sec, `${k}_htmode`);
 
+					if (p[`${k}_power_level`] != null) {
+						const pl = lc(trim('' + p[`${k}_power_level`]));
+						if (length(pl) > 0 && !(pl in [ 'high', 'middle', 'low' ]))
+							return { ok: false, error: `${b_label} 信号强度档位无效` };
+						if (length(pl) > 0)
+							uci.set('zte_mesh', sec, `${k}_power_level`, pl);
+						else
+							uci.delete('zte_mesh', sec, `${k}_power_level`);
+					}
+
 					const pwr_raw = trim('' + (p[`${k}_txpower`] ?? ''));
 					if (length(pwr_raw) > 0 && pwr_raw != '0') {
 						const pwr = +pwr_raw;
@@ -654,7 +692,7 @@ const methods = {
 			}
 			uci.commit('zte_mesh');
 
-			if (index(nid, 'fttr-') == 0) {
+			if (!power_only && index(nid, 'fttr-') == 0) {
 				const target_sn = substr(nid, 5);
 				if (uci.load('zte_fttr')) {
 					let fttr_dirty = false;
@@ -675,7 +713,9 @@ const methods = {
 				}
 			}
 
-			if (alias_only)
+			if (power_only)
+				bus_call('zte.mesh', 'reload', { radio_only: true, node_id: nid });
+			else if (alias_only)
 				bus_call('zte.mesh', 'reload', { meta_only: true });
 			else
 				bus_call('zte.mesh', 'sync_all');

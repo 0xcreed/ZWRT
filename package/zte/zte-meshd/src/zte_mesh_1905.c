@@ -3178,6 +3178,13 @@ int i1905_send_channel_selection(struct i1905_ctx *ctx, const uint8_t dst_al_mac
 			return -ENOSPC;
 	}
 
+	if (peer && peer->is_tplink_ez && peer->tp_pw_ready &&
+	    txpower_dbm >= 1 && txpower_dbm <= 30 && band <= 1U) {
+		uint8_t lv = (txpower_dbm >= 21U) ? 0U :
+			     ((txpower_dbm >= 15U) ? 1U : 2U);
+		(void)i1905_send_tplink_txpower(ctx, dst_al_mac, band, lv);
+	}
+
 	if (off == 0)
 		return 0;
 	return send_cmdu_peer_auto(ctx, peer, tx_if, tx_dst,
@@ -3416,6 +3423,34 @@ int i1905_send_tplink_led(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6], bo
 			 "{\"method\":\"set\",\"led\":{\"config\":{\"mesh_led_enable\":%d,\"sys_led_enable\":\"%s\"}}}",
 			 on ? 1 : 0, on ? "on" : "off");
 	}
+	tp_send_passthrough_ds(ctx, peer->rx_ifindex > 0 ? peer->rx_ifindex : ctx->default_ifindex,
+			       peer->src_mac, rid, json);
+	return 0;
+}
+
+int i1905_send_tplink_txpower(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6],
+			      uint8_t band, uint8_t level)
+{
+	struct i1905_peer *peer = NULL;
+	const char *bname;
+	char rid[16], json[128];
+
+	if (!ctx || !dst_al_mac || band > 1U || level > 2U)
+		return -EINVAL;
+	for (unsigned int i = 0; i < I1905_MAX_PEERS; i++) {
+		if (ctx->peers[i].used && memcmp(ctx->peers[i].al_mac, dst_al_mac, 6) == 0) {
+			peer = &ctx->peers[i];
+			break;
+		}
+	}
+	if (!peer || !peer->is_tplink_ez || !peer->tp_pw_ready)
+		return -ENOTCONN;
+
+	bname = (band == 0U) ? "wlan_host_2g" : "wlan_host_5g";
+	snprintf(rid, sizeof(rid), "pwr_%s_%u", (band == 0U) ? "2g" : "5g", (unsigned int)level);
+	snprintf(json, sizeof(json),
+		 "{\"method\":\"set\",\"wireless\":{\"%s\":{\"power\":\"%u\"}}}",
+		 bname, (unsigned int)level);
 	tp_send_passthrough_ds(ctx, peer->rx_ifindex > 0 ? peer->rx_ifindex : ctx->default_ifindex,
 			       peer->src_mac, rid, json);
 	return 0;
@@ -4597,6 +4632,30 @@ static void tp_handle_vendor_sub(struct i1905_ctx *ctx, struct i1905_peer *peer,
 			(void)store_sanitized_json_utf8(js_raw, jlen, peer->tp_port_json, sizeof(peer->tp_port_json));
 		} else if (strcmp(rid, "wlan_get") == 0) {
 			(void)store_sanitized_json_utf8(js_raw, jlen, peer->tp_wlan_json, sizeof(peer->tp_wlan_json));
+		} else if (strncmp(rid, "pwr_", 4) == 0 && strlen(rid) == 8 &&
+			   (rid[4] == '2' || rid[4] == '5') && rid[5] == 'g' && rid[6] == '_' &&
+			   rid[7] >= '0' && rid[7] <= '2') {
+			const char *bname = (rid[4] == '2') ? "wlan_host_2g" : "wlan_host_5g";
+			if (memmem(js, jlen, "\"error_code\":0", 14)) {
+				tp_send_passthrough_ds(ctx, rx_ifindex, src_mac, "wlan_get",
+					"{\"method\":\"get\",\"wireless\":{\"name\":[\"wlan_host_2g\",\"wlan_host_5g\"]}}");
+			} else {
+				const char *lv_str = (rid[7] == '0') ? "high" :
+						     ((rid[7] == '1') ? "middle" : "low");
+				char fb_json[128];
+				snprintf(fb_json, sizeof(fb_json),
+					 "{\"method\":\"set\",\"wireless\":{\"%s\":{\"power\":\"%s\"}}}",
+					 bname, lv_str);
+				tp_send_passthrough_ds(ctx, rx_ifindex, src_mac, "pwr_s", fb_json);
+			}
+		} else if (strcmp(rid, "pwr_s") == 0) {
+			if (memmem(js, jlen, "\"error_code\":0", 14)) {
+				tp_send_passthrough_ds(ctx, rx_ifindex, src_mac, "wlan_get",
+					"{\"method\":\"get\",\"wireless\":{\"name\":[\"wlan_host_2g\",\"wlan_host_5g\"]}}");
+			} else {
+				emit_diag_event(ctx, now_mono, src_mac, rx_ifname,
+						"tp_txpower_err", "TP-Link wireless power set rejected");
+			}
 		} else if (strcmp(rid, "sta_mapd") == 0 || strcmp(rid, "sta_mapd_2") == 0) {
 			if (strcmp(rid, "sta_mapd") == 0 &&
 			    !memmem(js, jlen, "wlan_sta_list_2g", 16) &&

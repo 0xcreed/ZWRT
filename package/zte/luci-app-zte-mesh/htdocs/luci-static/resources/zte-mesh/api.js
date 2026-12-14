@@ -252,7 +252,7 @@ function ensureCss() {
 	var link = document.createElement('link');
 	link.id = CSS_ID;
 	link.rel = 'stylesheet';
-	link.href = L.resource('zte-mesh/zte-mesh.css') + '?v=2.3.0-r2';
+	link.href = L.resource('zte-mesh/zte-mesh.css') + '?v=3.0.0-r1';
 	document.head.appendChild(link);
 }
 
@@ -300,25 +300,25 @@ function formatControllerUrl(ip) {
 
 function roleLabel(role) {
 	if (role === 'master')
-		return '纯有线主控 AC (Master)';
+		return '有线主路由';
 	if (role === 'controller' || role === 'main')
-		return '主控路由 (Main)';
+		return '主路由';
 	if (role === 'agent' || role === 'slave')
-		return '子路由 (Agent)';
+		return '子节点';
 	if (role === 'unconfigured')
-		return '待配对新机';
+		return '未配置';
 	return role || 'Controller';
 }
 
 function archLabel(arch) {
 	var map = {
-		'zwrt_hybrid': 'ZWRT 全融合 (ZWRT+中兴+易展+FTTR+通用L2)',
-		'zte_oem_1905': 'ZTE 原厂 1905 专有兼容',
-		'easymesh_std': 'EasyMesh R2 跨品牌标准',
-		'openwrt_batman': 'OpenWrt 802.11s + batman-adv',
-		'openwrt_roam': 'OpenWrt usteer / DAWN 协同'
+		'zwrt_hybrid': '混合模式',
+		'zte_oem_1905': '中兴 Mesh 兼容',
+		'easymesh_std': '标准 EasyMesh',
+		'openwrt_batman': 'B.A.T.M.A.N. Advanced',
+		'openwrt_roam': 'usteer / DAWN 协同'
 	};
-	return map[arch] || 'ZWRT 全融合';
+	return map[arch] || '混合模式';
 }
 
 function isOemStockProto(proto) {
@@ -328,15 +328,15 @@ function isOemStockProto(proto) {
 
 function protoTag(node) {
 	if (node.is_fttr_onu || node.proto === 'fttr-omci')
-		return 'FTTR-OMCI';
+		return 'FTTR';
 	if (node.proto === 'tplink-easymesh')
-		return 'TP-Link 易展直连';
+		return 'TP-Link 易展';
 	if (node.proto === 'ext-ap')
-		return '通用 L2 (接口已预留)';
+		return '第三方有线 AP';
 	if (node.proto === 'zte-1905')
-		return 'ZTE-1905 原厂';
+		return '中兴 Mesh';
 	if (node.proto === 'easymesh')
-		return 'EasyMesh R2';
+		return 'EasyMesh';
 	return 'ZWRT · ' + String(node.driver || 'mt76').toUpperCase();
 }
 
@@ -348,7 +348,7 @@ function backhaulLabel(bh) {
 	if (bh === 'mwds')
 		return 'MWDS 无线回程';
 	if (bh === 'wds')
-		return '4-Addr WDS 回程';
+		return 'WDS 无线回程';
 	return '802.11s 无线回程';
 }
 
@@ -1036,7 +1036,7 @@ function openClientActionModal(client, currentNode, allNodes, onDone, onCancel) 
 							node_id: curNode.node_id || '',
 							cur_bssid: c.bssid || '',
 							target_node_id: data.client.target_node || ''
-						}, '已向终端 ' + (c.alias || c.hostname || c.mac) + ' 发送 802.11v / 0x8014 漫游切换引导');
+						}, '已向终端 ' + (c.alias || c.hostname || c.mac) + ' 发送 802.11v 漫游切换引导');
 					}).catch(function(err) {
 						errEl.textContent = (err && err.message) ? err.message : '请检查输入字段格式';
 						errEl.style.display = '';
