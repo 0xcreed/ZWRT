@@ -2946,7 +2946,13 @@ function tp_layout_code_to_mbps(code) {
 }
 
 function tp_nego_rate_to_mbps(val, max_mbps) {
-	const v = +(val || 0);
+	const s = trim('' + (val ?? ''));
+	if (!length(s) || s == '0') return 0;
+	const mg = match(s, /^([0-9]+(\.[0-9]+)?)[Gg]/);
+	if (mg) return int((+mg[1]) * 1000 + 0.5);
+	const mm = match(s, /^([0-9]+)[Mm]/);
+	if (mm) return +mm[1];
+	const v = +s;
 	if (v <= 0) return 0;
 	if (v >= 10) return v;
 	if (v == 5) return 10000;
@@ -2957,6 +2963,14 @@ function tp_nego_rate_to_mbps(val, max_mbps) {
 	return max_mbps || 1000;
 }
 
+function tp_power_level_label(val) {
+	const s = lc(trim('' + (val ?? '')));
+	if (s == '0' || s == 'high' || s == 'max') return '高功率';
+	if (s == '1' || s == 'middle' || s == 'mid' || s == 'medium') return '中功率';
+	if (s == '2' || s == 'low' || s == 'min') return '低功率';
+	return '';
+}
+
 function parse_tplink_tpds_peer(nid, p) {
 	const out = {
 		fw_ver: '',
@@ -2965,6 +2979,8 @@ function parse_tplink_tpds_peer(nid, p) {
 		ip: '',
 		light_state: null,
 		ports: [],
+		radio_power: {},
+		radio_gen: {},
 		sta_map: {},
 		host_map: {},
 		wired_clients: []
@@ -3034,10 +3050,14 @@ function parse_tplink_tpds_peer(nid, p) {
 		}
 		if (type(phy_arr) == 'array') {
 			let idx = 0;
+			let has_explicit_uplink = false;
+			let up_cnt = 0;
+			let only_up_i = -1;
 			for (let phy in phy_arr) {
 				if (type(phy) != 'object') continue;
-				const p_idx = +(phy.phy_port ?? phy.index ?? phy.phy_idx ?? phy.port ?? idx);
-				const max_m = layout_max[idx] || layout_max[p_idx] || 1000;
+				const p_idx = +(phy.phy ?? phy.phy_port ?? phy.index ?? phy.phy_idx ?? phy.port ?? idx);
+				const speed_cap = tp_nego_rate_to_mbps(phy.speed, 0);
+				const max_m = (speed_cap >= 100) ? speed_cap : (layout_max[idx] || layout_max[p_idx] || 1000);
 				const st_s = lc('' + (phy.status ?? phy.link ?? 0));
 				const is_up = (st_s == '1' || st_s == 'up' || st_s == 'true');
 				const r_val = phy.role ?? phy.port_role ?? 0;
@@ -3045,6 +3065,11 @@ function parse_tplink_tpds_peer(nid, p) {
 				const r_num = +r_val;
 				const is_up_role = (r_str == 'wan' || r_str == 'uplink' || (r_num >= 6 && r_num <= 9));
 				const spd_m = is_up ? tp_nego_rate_to_mbps(phy.nego_rate ?? phy.speed ?? phy.rate, max_m) : 0;
+				if (is_up_role) has_explicit_uplink = true;
+				if (is_up) {
+					up_cnt++;
+					only_up_i = length(out.ports);
+				}
 				idx++;
 				push(out.ports, {
 					slot: idx,
@@ -3057,6 +3082,26 @@ function parse_tplink_tpds_peer(nid, p) {
 					duplex: is_up ? 'full' : 'unknown'
 				});
 			}
+			if (!has_explicit_uplink && up_cnt == 1 && only_up_i >= 0)
+				out.ports[only_up_i].role = 'uplink';
+		}
+	}
+
+	const wlan_obj = parse_cached_tp_json(nid, 'wlan', p.tp_wlan_json);
+	if (type(wlan_obj) == 'object') {
+		const wl = wlan_obj?.wireless || wlan_obj;
+		const h2 = wl?.wlan_host_2g;
+		const h5 = wl?.wlan_host_5g;
+		if (type(h2) == 'object') {
+			const pl = tp_power_level_label(h2.power);
+			if (length(pl)) out.radio_power['2g'] = pl;
+			if (+(h2.mode || 0) >= 9) out.radio_gen['2g'] = 6;
+		}
+		if (type(h5) == 'object') {
+			const pl = tp_power_level_label(h5.power);
+			if (length(pl)) out.radio_power['5g'] = pl;
+			if (+(h5.mode || 0) >= 12) out.radio_gen['5g'] = 7;
+			else if (+(h5.mode || 0) >= 9) out.radio_gen['5g'] = 6;
 		}
 	}
 	if (!length(out.ports) && length(layout_max) > 0) {
@@ -3107,35 +3152,50 @@ function parse_tplink_tpds_peer(nid, p) {
 		ingest_list(md?.wlan_sta_list_guest_5g, '5G', 'guest');
 	}
 
+	let has_downlink_lan_up = false;
+	for (let pt in out.ports) {
+		if (pt.role != 'uplink' && pt.up) {
+			has_downlink_lan_up = true;
+			break;
+		}
+	}
+	const allow_tp_wired_clients = (length(out.ports) == 0) || has_downlink_lan_up;
+
 	const hosts_obj = parse_cached_tp_json(nid, 'hosts', p.tp_hosts_json);
 	if (type(hosts_obj) == 'object') {
 		const hi = hosts_obj?.hosts_info?.host_info || hosts_obj?.host_info || hosts_obj;
 		let harr = [];
-		if (type(hi) == 'array') harr = hi;
-		else if (type(hi) == 'object') {
-			for (let _k, hv in hi) {
-				if (type(hv) == 'object') {
-					if (hv.mac || hv.host_mac) push(harr, hv);
-					else {
-						for (let _k2, hv2 in hv)
-							if (type(hv2) == 'object') push(harr, hv2);
-					}
-				}
+		const push_host_entry = (ev) => {
+			if (type(ev) != 'object') return;
+			if (ev.mac || ev.host_mac) {
+				push(harr, ev);
+				return;
 			}
+			for (let _k, sv in ev) {
+				if (type(sv) == 'object' && (sv.mac || sv.host_mac))
+					push(harr, sv);
+			}
+		};
+		if (type(hi) == 'array') {
+			for (let ev in hi) push_host_entry(ev);
+		} else if (type(hi) == 'object') {
+			for (let _k, hv in hi) push_host_entry(hv);
 		}
 		const peer_mac = normalize_any_mac_colon(p.al_mac);
 		for (let h in harr) {
 			const cm = normalize_any_mac_colon(h?.mac || h?.host_mac || '');
 			if (!length(cm)) continue;
+			if ('' + (h?.is_mesh ?? '0') == '1') continue;
 			const hname = clean_text_simple(h?.hostname || h?.name || '');
-			const hip = trim('' + (h?.ip || h?.ipaddr || ''));
+			let hip = trim('' + (h?.ip || h?.ipaddr || ''));
+			if (hip == '0.0.0.0' || hip == '::') hip = '';
 			out.host_map[cm] = { hostname: hname, ip: hip };
 			const pmac = normalize_any_mac_colon(h?.parent_mac || h?.cap_mac || h?.device_mac || '');
 			if (length(pmac) && length(peer_mac) && pmac != peer_mac && !is_same_device_mac(pmac, peer_mac))
 				continue;
 			const wt = lc('' + (h?.type ?? h?.wire_type ?? h?.conn_type ?? ''));
 			const is_wired_host = (wt == '0' || wt == 'wired' || wt == 'ether') && !out.sta_map[cm];
-			if (is_wired_host) {
+			if (is_wired_host && allow_tp_wired_clients) {
 				push(out.wired_clients, {
 					mac: cm,
 					ip: hip,
@@ -3149,6 +3209,31 @@ function parse_tplink_tpds_peer(nid, p) {
 					tx_mbps: 0,
 					rx_mbps: 0
 				});
+			} else if (wt == '1' || wt == 'wireless' || wt == 'wifi') {
+				const wm = '' + (h?.wifi_mode ?? '');
+				const band_s = (wm == '0') ? '2.4G' : ((wm == '1' || wm == '2') ? '5G' : '');
+				let rssi_v = null;
+				if (h?.rssi != null && '' + h.rssi != '') {
+					const rv = +h.rssi;
+					if (rv < 0 && rv >= -105) rssi_v = rv;
+					else if (rv > 0 && rv <= 105) rssi_v = -rv;
+				}
+				const pm = +(h?.phy_mode || 0);
+				const wgen = (pm >= 4 && pm <= 7) ? pm : 0;
+				const tx_r = +(h?.tx_rate || h?.tx_mbps || 0);
+				const rx_r = +(h?.rx_rate || h?.rx_mbps || 0);
+				const prev_s = out.sta_map[cm] || {};
+				out.sta_map[cm] = {
+					...prev_s,
+					mac: cm,
+					band: length(band_s) ? band_s : (prev_s.band || ''),
+					vap_role: prev_s.vap_role || 'main',
+					hostname: length(hname) ? hname : (prev_s.hostname || ''),
+					rssi: (rssi_v != null) ? rssi_v : (prev_s.rssi ?? null),
+					wifi_gen: (wgen > (prev_s.wifi_gen || 0)) ? wgen : (prev_s.wifi_gen || 0),
+					tx_mbps: tx_r > 0 ? tx_r : (prev_s.tx_mbps || 0),
+					rx_mbps: rx_r > 0 ? rx_r : (prev_s.rx_mbps || 0)
+				};
 			}
 		}
 	}
@@ -3539,14 +3624,16 @@ function assemble_topology_snapshot() {
 					}
 
 					let sig_val = null;
-					if (sdet && sdet.rssi != null && sdet.rssi != 0)
+					if (tp_s?.rssi != null && tp_s.rssi < 0 && tp_s.rssi >= -105)
+						sig_val = +tp_s.rssi;
+					else if (sdet && sdet.rssi != null && sdet.rssi != 0)
 						sig_val = (sdet.rssi > 127) ? (sdet.rssi - 4294967296) : +sdet.rssi;
 					else if (met && met.rssi != null && met.rssi != 0)
 						sig_val = (met.rssi > 127) ? (met.rssi - 4294967296) : +met.rssi;
-					else if (tp_s?.rssi != null)
-						sig_val = tp_s.rssi;
 
-					const wgen = +(sdet?.wifi_gen || 0);
+					const wgen_1905 = +(sdet?.wifi_gen || 0);
+					const wgen_tp = +(tp_s?.wifi_gen || 0);
+					const wgen = (wgen_tp >= 4 && wgen_tp <= 7 && wgen_tp > wgen_1905) ? wgen_tp : wgen_1905;
 					const kvf = +(sdet?.kv_flags || 0);
 
 					/* Trigger NPU flush if STA migrated from another Mesh node onto this 1905 peer */
@@ -3642,14 +3729,22 @@ function assemble_topology_snapshot() {
 				const live_ch = {};
 				const live_pwr = {};
 				const live_bw = {};
+				const live_gen = {};
 				for (let pr in (p.radios || [])) {
 					const bk = (pr.band == 0) ? '2g' : ((pr.band == 2) ? '6g' : '5g');
 					if (+(pr.channel || 0) > 0)
 						live_ch[bk] = '' + pr.channel;
 					if (+(pr.txpower || 0) > 0)
 						live_pwr[bk] = +pr.txpower;
-					if (+(pr.bw_mhz || 0) > 0)
-						live_bw[bk] = `HE${pr.bw_mhz}`;
+					const g1 = +(pr.wifi_gen || 0);
+					const g2 = +(tp_info?.radio_gen?.[bk] || 0);
+					const rgen = (g1 > g2) ? g1 : g2;
+					if (rgen > 0)
+						live_gen[bk] = rgen;
+					if (+(pr.bw_mhz || 0) > 0) {
+						const pfx = (rgen >= 7) ? 'EHT' : ((rgen == 6 || rgen == 0) ? 'HE' : ((rgen == 5) ? 'VHT' : 'HT'));
+						live_bw[bk] = `${pfx}${pr.bw_mhz}`;
+					}
 				}
 				const chan_util = {};
 				let max_chan_util = 0;
@@ -3729,8 +3824,26 @@ function assemble_topology_snapshot() {
 					wsc_stage: +(p.wsc_stage || 0),
 					tx_status: (p.wsc_provisioned || p.tp_pw_ready) ? 'synced' : (is_online ? 'discovered' : 'offline'),
 					radios: (p.wsc_provisioned || p.tp_pw_ready || length(p.radios || []) > 0) ? [
-						{ section: 'radio2g', driver: proto_tag, band: '2g', subband: '2g', channel: live_ch['2g'] || ov.band_2g_channel || 'auto', htmode: live_bw['2g'] || 'HE40', txpower: live_pwr['2g'] || +(ov.band_2g_txpower || 20), chan_util_pct: chan_util['2g'] || 0, disabled: false, supported_channels: [ 'auto', '1', '6', '11' ], supported_htmodes: [ 'HE40', 'HT40' ] },
-						{ section: 'radio5g', driver: proto_tag, band: '5g', subband: '5g', channel: live_ch['5g'] || ov.band_5g_channel || 'auto', htmode: live_bw['5g'] || 'HE160', txpower: live_pwr['5g'] || +(ov.band_5g_txpower || 20), chan_util_pct: chan_util['5g'] || 0, disabled: false, supported_channels: [ 'auto', '36', '44', '52', '149', '157' ], supported_htmodes: [ 'HE80', 'HE160' ] }
+						{
+							section: 'radio2g', driver: proto_tag, band: '2g', subband: '2g',
+							channel: live_ch['2g'] || ov.band_2g_channel || 'auto',
+							htmode: live_bw['2g'] || 'HE40',
+							txpower: live_pwr['2g'] || +(ov.band_2g_txpower || 0),
+							txpower_label: (live_pwr['2g'] || +(ov.band_2g_txpower || 0)) ? '' : (tp_info?.radio_power?.['2g'] || '自动功率'),
+							chan_util_pct: chan_util['2g'] || 0, disabled: false,
+							supported_channels: [ 'auto', '1', '6', '11' ],
+							supported_htmodes: [ 'HE40', 'HT40', 'HE20' ]
+						},
+						{
+							section: 'radio5g', driver: proto_tag, band: '5g', subband: '5g',
+							channel: live_ch['5g'] || ov.band_5g_channel || 'auto',
+							htmode: live_bw['5g'] || ((live_gen['5g'] || 0) >= 7 ? 'EHT160' : 'HE160'),
+							txpower: live_pwr['5g'] || +(ov.band_5g_txpower || 0),
+							txpower_label: (live_pwr['5g'] || +(ov.band_5g_txpower || 0)) ? '' : (tp_info?.radio_power?.['5g'] || '自动功率'),
+							chan_util_pct: chan_util['5g'] || 0, disabled: false,
+							supported_channels: [ 'auto', '36', '44', '48', '52', '149', '157' ],
+							supported_htmodes: ((live_gen['5g'] || 0) >= 7) ? [ 'EHT160', 'HE160', 'HE80' ] : [ 'HE160', 'HE80' ]
+						}
 					] : [],
 					clients: clis
 				};

@@ -188,11 +188,12 @@ return view.extend({
 			var rows = clients.map(function(c) {
 				var sig = (c.signal !== null && c.signal !== undefined) ? (c.signal + ' dBm') : '-';
 				var spd = api.formatSpeedShort(c.port_speed_mbps || c.tx_mbps || c.rx_mbps);
+				var wifiRate = (c.tx_mbps && c.rx_mbps) ? ('↑' + c.tx_mbps + ' / ↓' + c.rx_mbps + ' Mbps') :
+					((c.tx_mbps || c.rx_mbps) ? ('协商 ' + (c.tx_mbps || c.rx_mbps) + ' Mbps') : 'IEEE 1905.1 上报');
 				var rate = (c.conn_type === 'wired') ?
 					(spd ? ('有线直连 ' + spd) : '有线接入') :
 					((c.conn_type === 'lan') ?
-						'共享口 (速率/介质未知)' :
-						((c.tx_mbps || c.rx_mbps) ? ('↑' + (c.tx_mbps || 0) + ' / ↓' + (c.rx_mbps || 0) + ' Mbps') : 'IEEE 1905.1 上报'));
+						'共享口 (速率/介质未知)' : wifiRate);
 				var hostCell = E('span', { 'style': 'display:inline-flex;align-items:center;gap:4px;' }, [
 					E('span', {}, c.alias || c.hostname || c.ip || c.mac || '-')
 				]);
@@ -480,11 +481,12 @@ return view.extend({
 			api.decorateOUI(hostCell, c.mac, false);
 			var sig = (c.signal !== null && c.signal !== undefined) ? (c.signal + ' dBm') : '-';
 			var spd = api.formatSpeedShort(c.port_speed_mbps || c.tx_mbps || c.rx_mbps);
+			var wifiRateTxt = (c.tx_mbps && c.rx_mbps) ? ('↑ ' + c.tx_mbps + ' / ↓ ' + c.rx_mbps + ' Mbps') :
+				((c.tx_mbps || c.rx_mbps) ? ('协商 ' + (c.tx_mbps || c.rx_mbps) + ' Mbps') : '-');
 			var rateTxt = (c.conn_type === 'wired') ?
 				(spd ? ('有线直连 ' + spd) : '有线直连') :
 				((c.conn_type === 'lan') ?
-					'共享口接入' :
-					((c.tx_mbps || c.rx_mbps) ? ('↑' + (c.tx_mbps || 0) + ' / ↓' + (c.rx_mbps || 0) + ' Mbps') : '-'));
+					'共享口接入' : wifiRateTxt);
 			return E('tr', {}, [
 				E('td', {}, hostCell),
 				E('td', { 'style': 'font-family:var(--zmesh-mono);font-size:12px;' }, [
