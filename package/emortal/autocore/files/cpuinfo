@@ -25,11 +25,6 @@ if [ -z "${cpu_arch}" ]; then
 fi
 [ -n "${cpu_arch}" ] || cpu_arch="?"
 
-if [ -r /proc/device-tree/compatible ] &&
-   tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | grep -qx 'zte,zx279132'; then
-	cpu_arch="ZX279132 (${cpu_arch})"
-fi
-
 case "$DISTRIB_TARGET" in
 "x86"/*)
 	cpu_cores="$(grep "core id" "$CPUINFO_PATH" | sort -u | wc -l)C $(grep -c "processor" "$CPUINFO_PATH")T" ;;
