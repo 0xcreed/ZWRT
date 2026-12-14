@@ -762,9 +762,9 @@ return view.extend({
 							return E('tr', {}, [
 								E('td', {}, api.pill('muted', nb.vendor || 'IEEE-1905')),
 								E('td', {}, api.pill(pTone, pLabel + portInfo)),
-								E('td', {}, [
-									E('div', {}, nb.model || '-'),
-									nb.hint ? E('div', { 'style': 'font-size:11px;opacity:.78;margin-top:2px;' }, nb.hint) : ''
+								E('td', { 'style': 'white-space:normal;min-width:200px;max-width:360px;' }, [
+									E('div', { 'style': 'font-weight:600;' }, nb.model || '-'),
+									nb.hint ? E('div', { 'style': 'font-size:11px;opacity:.78;margin-top:2px;white-space:normal;word-break:break-word;line-height:1.45;' }, nb.hint) : ''
 								]),
 								E('td', { 'style': 'font-family:var(--zmesh-mono);' }, nb.al_mac || '-'),
 								E('td', { 'style': 'font-family:var(--zmesh-mono);' },

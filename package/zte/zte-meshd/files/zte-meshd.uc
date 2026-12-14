@@ -260,6 +260,7 @@ const state = {
 	rrm_neighbors: [],
 	local_clients: {},
 	local_client_vap: {},
+	recent_wifi_stas: {},
 	bh_ap_stas: {},
 	fdb_last_port: {},
 	client_owner: {},
@@ -3857,10 +3858,57 @@ function assemble_topology_snapshot() {
 		seen_ids[nid] = true;
 	}
 
+	/*
+	 * Strict 3-Tier Global Client Deduplication (DEF-06):
+	 * Tier 1 (Wi-Fi STA association) > Tier 2 (Child verified non-uplink wired) > Tier 3 (Root FDB).
+	 * Built before L2 neighbor heuristics so known/recent Wi-Fi STAs behind wired child APs
+	 * can never be misclassified as generic wired L2 routers.
+	 */
+	const best_tier = {};
+	const known_wifi_macs = {};
+	for (let lm in keys(state.local_clients || {})) {
+		const cm = lc('' + lm);
+		if (length(cm)) {
+			known_wifi_macs[cm] = true;
+			state.recent_wifi_stas[cm] = now;
+		}
+	}
+	for (let n in nodes) {
+		for (let c in (n.clients || [])) {
+			const cm = lc('' + (c.mac || ''));
+			if (!length(cm)) continue;
+			const tier = (c.conn_type == 'wifi') ? 1 : 2;
+			if (tier == 1) {
+				known_wifi_macs[cm] = true;
+				state.recent_wifi_stas[cm] = now;
+			}
+			const sig = (c.signal != null) ? +c.signal : -999;
+			const prev = best_tier[cm];
+			if (!prev || tier < prev.tier || (tier == prev.tier && sig > prev.sig))
+				best_tier[cm] = { tier: tier, node_id: n.node_id, sig: sig };
+		}
+	}
+	for (let wm, ts in (state.recent_wifi_stas || {})) {
+		if ((now - (+ts || 0)) > 600)
+			delete state.recent_wifi_stas[wm];
+	}
+	const global_seen_cli = {};
+	for (let n in nodes) {
+		const kept = [];
+		for (let c in (n.clients || [])) {
+			const cm = lc('' + (c.mac || ''));
+			if (best_tier[cm]?.node_id == n.node_id && !global_seen_cli[cm]) {
+				global_seen_cli[cm] = true;
+				push(kept, c);
+			}
+		}
+		n.clients = kept;
+	}
+
 	/* Include un-enrolled LLDP AP/Router neighbors in discovered_neighbors (S2-PRE-13) */
 	for (let ln in lldp_list) {
 		const cm = lc('' + (ln.chassis_mac || ''));
-		if (!length(cm) || is_seen_disc(cm) || is_mesh_infra_mac(cm))
+		if (!length(cm) || is_seen_disc(cm) || is_mesh_infra_mac(cm) || known_wifi_macs[cm])
 			continue;
 		if (!ln.is_ap && !ln.is_router && ln.vendor == 'Generic-1905')
 			continue;
@@ -3921,7 +3969,7 @@ function assemble_topology_snapshot() {
 		}
 	}
 
-	/* Include generic wired L2/DHCP third-party router candidates by OUI / hostname */
+	/* Include generic wired L2/DHCP third-party router candidates with strict UAA MAC & router model guard */
 	for (let port, macs in fdb_info.port_to_macs) {
 		if (is_wireless_bridge_port(port))
 			continue;
@@ -3929,17 +3977,19 @@ function assemble_topology_snapshot() {
 			const cm = lc('' + m);
 			if (!length(cm) || is_seen_disc(cm) || is_mesh_infra_mac(cm))
 				continue;
+			/* Never classify active or recently seen Wi-Fi STAs (incl. behind wired child APs) as wired routers */
+			if (known_wifi_macs[cm] || state.recent_wifi_stas[cm])
+				continue;
+			/* Reject locally-administered (randomized mobile/client) and multicast MACs */
+			if (l2_gen.is_laa_or_mcast_mac(cm))
+				continue;
 			const hm = lan_meta[cm];
 			const hname = '' + (hm?.hostname || '');
-			const vnd = l2_gen.classify_oui(cm);
-			const is_known_router_name = (match(hname, /^(MiWiFi-[0-9A-Za-z_-]+|XiaoQiang|Redmi-[0-9A-Za-z_-]+|Xiaomi-[0-9A-Za-z_-]+|TL-[0-9A-Za-z_-]+|Archer[0-9A-Za-z_-]*|Deco[0-9A-Za-z_-]*|HUAWEI-[0-9A-Za-z_-]+|HONOR-[0-9A-Za-z_-]+|RT-[0-9A-Za-z_-]+|ZenWiFi[0-9A-Za-z_-]*|H3C-[0-9A-Za-z_-]+)$/i) != null);
-			if (!is_known_router_name)
+			const name_vnd = l2_gen.classify_wired_router_hostname(hname);
+			if (!length(name_vnd))
 				continue;
-			const eff_vnd = (vnd != 'Unknown') ? vnd :
-					(match(hname, /^(TL-|Archer|Deco)/i) ? 'TP-Link' :
-					 (match(hname, /^(HUAWEI-|HONOR-)/i) ? 'Huawei' :
-					  (match(hname, /^(RT-|ZenWiFi)/i) ? 'ASUS' :
-					   (match(hname, /^(MiWiFi-|XiaoQiang|Redmi-|Xiaomi-)/i) ? 'Xiaomi' : 'OEM'))));
+			const oui_vnd = l2_gen.classify_oui(cm);
+			const eff_vnd = (oui_vnd != 'Unknown') ? oui_vnd : name_vnd;
 			mark_seen_disc(cm);
 			push(discovered_neighbors, {
 				al_mac: cm,
@@ -3954,35 +4004,6 @@ function assemble_topology_snapshot() {
 					'通用 L2 已识别第三方路由器（私有 Mesh 协议接口已预留）：设为有线 AP / 中继模式并配置相同 Wi-Fi 名称密码后，点右侧“纳入拓扑”即可统一管理并启用 NPU 0x0b 漫游快转'
 			});
 		}
-	}
-
-	/*
-	 * Strict 3-Tier Global Client Deduplication (DEF-06):
-	 * Tier 1 (Wi-Fi STA association) > Tier 2 (Child verified non-uplink wired) > Tier 3 (Root FDB).
-	 */
-	const best_tier = {};
-	for (let n in nodes) {
-		for (let c in (n.clients || [])) {
-			const cm = lc('' + (c.mac || ''));
-			if (!length(cm)) continue;
-			const tier = (c.conn_type == 'wifi') ? 1 : 2;
-			const sig = (c.signal != null) ? +c.signal : -999;
-			const prev = best_tier[cm];
-			if (!prev || tier < prev.tier || (tier == prev.tier && sig > prev.sig))
-				best_tier[cm] = { tier: tier, node_id: n.node_id, sig: sig };
-		}
-	}
-	const global_seen_cli = {};
-	for (let n in nodes) {
-		const kept = [];
-		for (let c in (n.clients || [])) {
-			const cm = lc('' + (c.mac || ''));
-			if (best_tier[cm]?.node_id == n.node_id && !global_seen_cli[cm]) {
-				global_seen_cli[cm] = true;
-				push(kept, c);
-			}
-		}
-		n.clients = kept;
 	}
 
 	const count_distinct_macs = (mac_list) => {
