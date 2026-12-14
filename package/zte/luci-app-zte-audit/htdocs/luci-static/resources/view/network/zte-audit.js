@@ -271,7 +271,7 @@ return view.extend({
 			})
 			.then(function() {
 				self._saving = false;
-				ui.addNotification(null, E('p', 'NPU 行为审计配置已生效。'), 'info');
+				ui.addTimeLimitedNotification(null, E('p', 'NPU 行为审计配置已生效。'), 3000, 'notice');
 				return self.refreshView(true);
 			})
 			.catch(function(err) {
@@ -284,7 +284,7 @@ return view.extend({
 		var self = this;
 		var recs = (this.lastData && this.lastData.list && this.lastData.list.records) || [];
 		if (!recs.length) {
-			ui.addNotification(null, E('p', '当前无审计记录可导出。'), 'info');
+			ui.addTimeLimitedNotification(null, E('p', '当前无审计记录可导出。'), 2500, 'notice');
 			return;
 		}
 		var lines = [ 'Time,Hits,ClientName,MAC,LAN_IP,LAN_Port,Proto,Action,AppOrCategory,Host,Extra,Peer_IP,Peer_Port,Flags' ];
@@ -401,6 +401,7 @@ return view.extend({
 			actSelect,
 			searchInput,
 			E('button', {
+				'type': 'button',
 				'class': 'cbi-button cbi-button-action',
 				click: function() {
 					self.filterQuery = searchInput.value.trim();
@@ -408,6 +409,7 @@ return view.extend({
 				}
 			}, '筛选'),
 			E('button', {
+				'type': 'button',
 				'class': 'cbi-button',
 				click: function() {
 					self.filterMac = '';
@@ -418,15 +420,35 @@ return view.extend({
 				}
 			}, '重置'),
 			E('button', {
+				'type': 'button',
 				'class': 'cbi-button',
 				click: L.bind(this.exportCsv, this)
 			}, '导出 CSV'),
 			E('button', {
+				'type': 'button',
 				'class': 'cbi-button cbi-button-remove',
 				click: function() {
-					L.resolveDefault(callAuditClear(), null).then(function() {
-						self.refreshView(true);
-					});
+					ui.showModal('确认清空行为审计记录', [
+						E('p', {}, '确认清空当前内存与快照中的全部 NPU 行为审计记录吗？此操作不可撤销。'),
+						E('div', { 'class': 'button-row' }, [
+							E('button', {
+								'type': 'button',
+								'class': 'btn cbi-button cbi-button-neutral',
+								'click': ui.hideModal
+							}, '取消'),
+							E('button', {
+								'type': 'button',
+								'class': 'btn cbi-button cbi-button-negative',
+								'click': function() {
+									ui.hideModal();
+									L.resolveDefault(callAuditClear(), null).then(function() {
+										ui.addTimeLimitedNotification(null, E('p', '审计记录已清空。'), 2500, 'notice');
+										self.refreshView(true);
+									});
+								}
+							}, '确认清空')
+						])
+					], 'cbi-modal');
 				}
 			}, '清空记录')
 		]);
@@ -775,7 +797,7 @@ return view.extend({
 	refreshDomOnly: function() {
 		if (!this.rootEl || !this.lastData)
 			return;
-		dom.content(this.rootEl, this.buildDom(this.lastData).childNodes);
+		dom.content(this.rootEl, Array.from(this.buildDom(this.lastData).childNodes));
 	},
 
 	refreshView: function(force) {
@@ -790,7 +812,7 @@ return view.extend({
 				return;
 			self.lastData = data;
 			if (self.rootEl)
-				dom.content(self.rootEl, self.buildDom(data).childNodes);
+				dom.content(self.rootEl, Array.from(self.buildDom(data).childNodes));
 		}).catch(function() {
 			self._inFlight = false;
 		});

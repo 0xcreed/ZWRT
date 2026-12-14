@@ -43,12 +43,13 @@ return view.extend({
 				E('td', {}, o.alias || '-'),
 				E('td', {}, o.whitelisted ? api.pill('ok', '已授权') : api.pill('warn', '未授权')),
 				E('td', {}, E('button', {
+					'type': 'button',
 					'class': 'zfttr-btn zfttr-btn-danger',
 					'click': function() {
-						if (!window.confirm('确认移除从光猫 [' + (o.alias || o.sn) + '] 的登记与白名单记录？'))
-							return;
-						api.deleteOnu({ sn: o.sn }).then(function() {
-							self.reloadView(container);
+						api.confirmModal('移除白名单记录', '确认移除从光猫 [' + (o.alias || o.sn) + '] 的登记与白名单记录？', '确认移除', function() {
+							api.deleteOnu({ sn: o.sn }).then(function() {
+								self.reloadView(container);
+							});
 						});
 					}
 				}, '移除记录'))
@@ -74,6 +75,7 @@ return view.extend({
 					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '透传 IPTV 组播 VLAN (0=关闭)'), iptvVid ]),
 					E('div', { 'class': 'zfttr-actions' }, [
 						E('button', {
+							'type': 'button',
 							'class': 'zfttr-btn zfttr-btn-primary',
 							'click': function() {
 								api.setGlobal({
@@ -89,7 +91,7 @@ return view.extend({
 									if (res && res.ok === false)
 										ui.addNotification(null, E('p', {}, res.error), 'danger');
 									else {
-										ui.addNotification(null, E('p', {}, 'FTTR 全局业务配置已生效'), 'info');
+										ui.addTimeLimitedNotification(null, E('p', {}, 'FTTR 全局业务配置已生效'), 3000, 'notice');
 										self.reloadView(container);
 									}
 								});
@@ -104,6 +106,7 @@ return view.extend({
 					E('div', { 'style': 'flex:1;min-width:180px;' }, newSn),
 					E('div', { 'style': 'flex:1;min-width:160px;' }, newAlias),
 					E('button', {
+						'type': 'button',
 						'class': 'zfttr-btn zfttr-btn-primary',
 						'click': function() {
 							api.saveOnu({ sn: newSn.value, alias: newAlias.value, whitelisted: true }).then(function(res) {

@@ -258,6 +258,7 @@ return view.extend({
 		applyLockState();
 
 		var saveBtn = E('button', {
+			'type': 'button',
 			'class': 'zmesh-btn zmesh-btn-primary',
 			'click': function() {
 				saveBtn.setAttribute('disabled', 'disabled');
@@ -289,7 +290,7 @@ return view.extend({
 					if (r && r.ok === false)
 						ui.addNotification(null, E('p', {}, r.error), 'danger');
 					else
-						ui.addNotification(null, E('p', {}, 'Wi-Fi 与组网设置已保存并同步下发至全网在线节点'), 'info');
+						ui.addTimeLimitedNotification(null, E('p', {}, 'Wi-Fi 与组网设置已保存并同步下发至全网在线节点'), 3000, 'notice');
 				}).catch(function() {
 					saveBtn.removeAttribute('disabled');
 				});

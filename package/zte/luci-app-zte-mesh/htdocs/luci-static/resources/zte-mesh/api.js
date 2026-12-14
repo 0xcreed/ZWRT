@@ -2,6 +2,7 @@
 'require baseclass';
 'require rpc';
 'require uci';
+'require ui';
 
 var SVG_NS = 'http://www.w3.org/2000/svg';
 var XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -890,6 +891,65 @@ function renderMeshTopologySvg(nodes, onSelectNode) {
 	return svg;
 }
 
+function confirmModal(title, message, confirmLabel, onConfirm, onCancel) {
+	var errEl = E('div', { 'class': 'alert-message danger', 'style': 'display:none;margin-bottom:10px;' });
+	var cancelBtn = E('button', {
+		'type': 'button',
+		'class': 'btn zmesh-btn',
+		'click': function() {
+			if (typeof onCancel === 'function')
+				onCancel();
+			else
+				ui.hideModal();
+		}
+	}, '取消');
+	var okBtn = E('button', {
+		'type': 'button',
+		'class': 'btn zmesh-btn zmesh-btn-danger',
+		'click': function() {
+			errEl.style.display = 'none';
+			okBtn.disabled = true;
+			cancelBtn.disabled = true;
+			var ret;
+			try {
+				ret = (typeof onConfirm === 'function') ? onConfirm() : null;
+			} catch (e) {
+				okBtn.disabled = false;
+				cancelBtn.disabled = false;
+				errEl.textContent = (e && e.message) ? e.message : String(e);
+				errEl.style.display = '';
+				return;
+			}
+			Promise.resolve(ret).then(function(res) {
+				if (res && res.ok === false) {
+					okBtn.disabled = false;
+					cancelBtn.disabled = false;
+					errEl.textContent = res.error || '操作失败';
+					errEl.style.display = '';
+					return;
+				}
+				ui.hideModal();
+			}).catch(function(err) {
+				okBtn.disabled = false;
+				cancelBtn.disabled = false;
+				errEl.textContent = (err && err.message) ? err.message : String(err);
+				errEl.style.display = '';
+			});
+		}
+	}, confirmLabel || '确认');
+
+	ui.showModal(title || '操作确认', [
+		E('div', { 'class': 'zmesh-modal' }, [
+			errEl,
+			E('p', { 'style': 'margin:0 0 14px;white-space:pre-line;line-height:1.55;' }, message || ''),
+			E('div', { 'class': 'button-row', 'style': 'display:flex;gap:8px;justify-content:flex-end;margin-top:14px;' }, [
+				cancelBtn,
+				okBtn
+			])
+		])
+	], 'cbi-modal');
+}
+
 return baseclass.extend({
 	ensureCss: ensureCss,
 	ensureOUI: ensureOUI,
@@ -910,5 +970,6 @@ return baseclass.extend({
 	backhaulLabel: backhaulLabel,
 	formatHostUrl: formatHostUrl,
 	formatControllerUrl: formatControllerUrl,
+	confirmModal: confirmModal,
 	renderMeshTopologySvg: renderMeshTopologySvg
 });

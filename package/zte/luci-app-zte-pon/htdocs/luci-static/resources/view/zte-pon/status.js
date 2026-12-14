@@ -369,22 +369,22 @@ return view.extend({
 
 		ui.showModal(_('Confirm Action'), [
 			E('p', {}, confirmText),
-			E('div', { 'class': 'right' }, [
+			E('div', { 'class': 'button-row' }, [
 				E('button', {
-					'class': 'zpon-btn',
+					'type': 'button',
+					'class': 'btn zpon-btn',
 					'click': ui.hideModal
 				}, _('Cancel')),
-				' ',
 				E('button', {
-					'class': 'zpon-btn zpon-btn-danger',
-					'style': 'margin-left:8px;',
+					'type': 'button',
+					'class': 'btn zpon-btn zpon-btn-danger',
 					'click': function() {
 						ui.hideModal();
 						execute();
 					}
 				}, label)
 			])
-		], 'zpon-modal');
+		], 'cbi-modal', 'zpon-modal');
 	},
 
 	refreshView: function() {
@@ -1449,7 +1449,8 @@ return view.extend({
 		var ipv6HelpNode = E('div', { 'class': 'zpon-form-help' });
 
 		var cancelBtn = E('button', {
-			'class': 'zpon-btn',
+			'type': 'button',
+			'class': 'btn zpon-btn',
 			'click': function() {
 				if (submitting)
 					return;
@@ -1458,7 +1459,8 @@ return view.extend({
 		}, _('Cancel'));
 
 		var submitBtn = E('button', {
-			'class': 'zpon-btn zpon-btn-primary',
+			'type': 'button',
+			'class': 'btn zpon-btn zpon-btn-primary',
 			'disabled': (dsaBlocked || hasCustomL3Conflict) ? 'disabled' : null,
 			'click': function() {
 				if (submitting || self.busy || hasCustomL3Conflict)
@@ -1651,13 +1653,13 @@ return view.extend({
 				]),
 				E('div', { 'class': 'zpon-modal-foot' }, [
 					E('span', { 'class': 'zpon-form-help' }, _('Executes ubus call network reload after commit')),
-					E('div', { 'class': 'zpon-modal-foot-right right' }, [
+					E('div', { 'class': 'zpon-modal-foot-right button-row right' }, [
 						cancelBtn,
 						submitBtn
 					])
 				])
 			])
-		], 'zpon-modal');
+		], 'cbi-modal', 'zpon-modal');
 	},
 
 	openIptvBindModal: function(flow, spec, role, flows) {
@@ -1793,7 +1795,8 @@ return view.extend({
 		var footContainer = E('div', { 'class': 'zpon-modal-foot' });
 
 		var cancelBtn = E('button', {
-			'class': 'zpon-btn',
+			'type': 'button',
+			'class': 'btn zpon-btn',
 			'click': function() {
 				if (submitting)
 					return;
@@ -1818,7 +1821,8 @@ return view.extend({
 		}
 
 		var submitBtn = E('button', {
-			'class': 'zpon-btn zpon-btn-primary',
+			'type': 'button',
+			'class': 'btn zpon-btn zpon-btn-primary',
 			'click': function() {
 				if (submitting || self.busy)
 					return;
@@ -1881,10 +1885,11 @@ return view.extend({
 
 					dom.content(footContainer, [
 						E('span', { 'class': 'zpon-form-help' }, L.url('admin/network/zte-iptv')),
-						E('div', { 'class': 'zpon-modal-foot-right right' }, [
-							E('button', { 'class': 'zpon-btn', 'click': ui.hideModal }, _('Stay on Current Page')),
+						E('div', { 'class': 'zpon-modal-foot-right button-row right' }, [
+							E('button', { 'type': 'button', 'class': 'btn zpon-btn', 'click': ui.hideModal }, _('Stay on Current Page')),
 							E('button', {
-								'class': 'zpon-btn zpon-btn-primary',
+								'type': 'button',
+								'class': 'btn zpon-btn zpon-btn-primary',
 								'click': function() {
 									ui.hideModal();
 									window.location.href = L.url('admin/network/zte-iptv');
@@ -1958,7 +1963,7 @@ return view.extend({
 
 		dom.content(footContainer, [
 			E('span', { 'class': 'zpon-form-help' }, _('Pre-fills UCI parameters without disrupting active links')),
-			E('div', { 'class': 'zpon-modal-foot-right right' }, [
+			E('div', { 'class': 'zpon-modal-foot-right button-row right' }, [
 				cancelBtn,
 				submitBtn
 			])
@@ -2003,7 +2008,7 @@ return view.extend({
 					footContainer
 				])
 			],
-			'zpon-modal'
+			'cbi-modal', 'zpon-modal'
 		);
 	},
 
@@ -2305,7 +2310,8 @@ return view.extend({
 		}
 
 		var cancelBtn = E('button', {
-			'class': 'zpon-btn',
+			'type': 'button',
+			'class': 'btn zpon-btn',
 			'click': function() {
 				if (submitting)
 					return;
@@ -2314,7 +2320,8 @@ return view.extend({
 		}, _('Cancel'));
 
 		var submitBtn = E('button', {
-			'class': 'zpon-btn zpon-btn-primary',
+			'type': 'button',
+			'class': 'btn zpon-btn zpon-btn-primary',
 			'click': function() {
 				if (submitting || self.busy)
 					return;
@@ -2795,13 +2802,13 @@ return view.extend({
 				]),
 				E('div', { 'class': 'zpon-modal-foot' }, [
 					E('span', { 'class': 'zpon-form-help' }, _('Active bridges appear immediately in the D-13 card below')),
-					E('div', { 'class': 'zpon-modal-foot-right right' }, [
+					E('div', { 'class': 'zpon-modal-foot-right button-row right' }, [
 						cancelBtn,
 						submitBtn
 					])
 				])
 			])
-		], 'zpon-modal');
+		], 'cbi-modal', 'zpon-modal');
 	},
 
 	openUnbindBridgeModal: function(brInfo) {
@@ -2826,7 +2833,8 @@ return view.extend({
 		}, validVid ? '' : _('Invalid managed bridge VLAN ID (expected 1–4094).'));
 
 		var cancelBtn = E('button', {
-			'class': 'zpon-btn',
+			'type': 'button',
+			'class': 'btn zpon-btn',
 			'click': function() {
 				if (submitting)
 					return;
@@ -2835,7 +2843,8 @@ return view.extend({
 		}, _('Cancel'));
 
 		var confirmBtn = E('button', {
-			'class': 'zpon-btn zpon-btn-danger',
+			'type': 'button',
+			'class': 'btn zpon-btn zpon-btn-danger',
 			'disabled': validVid ? null : 'disabled',
 			'click': function() {
 				if (submitting || self.busy || !validVid)
@@ -2882,13 +2891,13 @@ return view.extend({
 				errBox,
 				E('div', { 'class': 'zpon-modal-foot' }, [
 					E('span', { 'class': 'zpon-form-help' }, _('Executes ubus call network reload after cleanup')),
-					E('div', { 'class': 'zpon-modal-foot-right right' }, [
+					E('div', { 'class': 'zpon-modal-foot-right button-row right' }, [
 						cancelBtn,
 						confirmBtn
 					])
 				])
 			])
-		], 'zpon-modal');
+		], 'cbi-modal', 'zpon-modal');
 	},
 
 	buildDashboard: function() {

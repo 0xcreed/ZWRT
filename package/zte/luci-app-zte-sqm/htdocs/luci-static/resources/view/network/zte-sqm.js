@@ -923,16 +923,16 @@ var STYLESHEET = (function() {
 		'.zsqm-wrap select.cbi-input-select, .zsqm-modal select, .zsqm-field select { background-color:var(--zsqm-input-bg) !important; background-image:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'12\' height=\'12\' viewBox=\'0 0 12 12\'%3E%3Cpath fill=\'%2364748b\' d=\'M2.5 4.5 6 8l3.5-3.5z\'/%3E%3C/svg%3E") !important; background-repeat:no-repeat !important; background-position:right 8px center !important; background-size:12px 12px !important; padding:5px 28px 5px 8px !important; min-height:32px; height:auto !important; line-height:1.4 !important; appearance:none; -webkit-appearance:none; }',
 		'.zsqm-wrap select option, .zsqm-modal select option { background-color:var(--zsqm-surface); color:var(--zsqm-text); }',
 		'.zsqm-wrap input[type="checkbox"], .zsqm-modal input[type="checkbox"], .zsqm-wrap input[type="radio"], .zsqm-modal input[type="radio"] { width:15px !important; height:15px !important; min-width:15px !important; min-height:15px !important; padding:0 !important; margin:0 !important; flex:0 0 auto; }',
-		'#modal_overlay > .modal.zsqm-modal { display:flex; flex-direction:column; align-items:stretch; flex-wrap:nowrap; width:min(680px, calc(100% - 1rem)); max-width:calc(100% - 1rem); max-height:calc(100vh - 5.5rem); max-height:calc(100dvh - 5.5rem); margin:0.75rem auto; padding:14px 16px; background:var(--zsqm-surface); color:var(--zsqm-text); border:1px solid var(--zsqm-border); border-radius:10px; overflow:hidden; box-sizing:border-box; }',
+		'#modal_overlay > .modal.zsqm-modal { display:flex; flex-direction:column; align-items:stretch; flex-wrap:nowrap; width:min(680px, calc(100% - 1rem)); max-width:calc(100% - 1rem); max-height:none; margin:0.75rem auto; padding:14px 16px; background:var(--zsqm-surface); color:var(--zsqm-text); border:1px solid var(--zsqm-border); border-radius:10px; overflow:visible; box-sizing:border-box; }',
 		'#modal_overlay > .modal.zsqm-modal-wide { width:min(880px, calc(100% - 1rem)); max-width:calc(100% - 1rem); }',
 		'.zsqm-modal > h4 { flex:0 0 auto; margin:0 0 10px 0; color:var(--zsqm-text); font-size:15px; font-weight:700; line-height:1.35; }',
-		'.zsqm-modal > .zsqm-modal-body, .zsqm-modal-body { flex:1 1 auto; min-height:0; min-width:0; overflow-y:auto; overflow-x:hidden; padding-right:2px; margin-bottom:0; display:flex; flex-direction:column; gap:10px; color:var(--zsqm-text); }',
+		'.zsqm-modal > .zsqm-modal-body, .zsqm-modal-body { flex:1 1 auto; min-height:0; min-width:0; overflow:visible; padding-right:2px; margin-bottom:0; display:flex; flex-direction:column; gap:10px; color:var(--zsqm-text); }',
 		'.zsqm-modal > .zsqm-modal-foot, .zsqm-modal-foot { flex:0 0 auto; float:none; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; margin:10px 0 0 0; padding-top:10px; border-top:1px solid var(--zsqm-border-soft); }',
 		'.zsqm-form-grid-2 { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }',
 		'.zsqm-field { display:flex; flex-direction:column; gap:4px; min-width:0; font-size:12.5px; color:var(--zsqm-text-sec); }',
 		'.zsqm-field input:not([type="checkbox"]):not([type="radio"]):not(.cbi-button), .zsqm-field select, .zsqm-field textarea { width:100%; max-width:100%; min-width:0; box-sizing:border-box; background-color:var(--zsqm-input-bg); color:var(--zsqm-text); border:1px solid var(--zsqm-border); }',
 		'.zsqm-modal .zsqm-table th, .zsqm-modal .zsqm-table td { padding:7px 8px; }',
-		'@media (max-width: 640px) { .zsqm-form-grid-2 { grid-template-columns:1fr; } #modal_overlay > .modal.zsqm-modal { padding:12px; max-height:calc(100vh - 5rem); max-height:calc(100dvh - 5rem); margin:0.5rem auto; } .zsqm-modal .zsqm-table, .zsqm-modal .zsqm-table tbody { display:block; width:100%; } .zsqm-modal .zsqm-table thead { display:none; } .zsqm-modal .zsqm-table tr { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; padding:8px 0; border-bottom:1px solid var(--zsqm-border-soft); } .zsqm-modal .zsqm-table td { display:block; padding:0; border-bottom:none; white-space:normal !important; } }'
+		'@media (max-width: 640px) { .zsqm-form-grid-2 { grid-template-columns:1fr; } #modal_overlay > .modal.zsqm-modal { padding:12px; max-height:none; margin:0.5rem auto; } .zsqm-modal .zsqm-table, .zsqm-modal .zsqm-table tbody { display:block; width:100%; } .zsqm-modal .zsqm-table thead { display:none; } .zsqm-modal .zsqm-table tr { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; padding:8px 0; border-bottom:1px solid var(--zsqm-border-soft); } .zsqm-modal .zsqm-table td { display:block; padding:0; border-bottom:none; white-space:normal !important; } }'
 	].join('\n');
 })();
 
@@ -1660,10 +1660,10 @@ return view.extend({
 									throw new Error((res.stderr || res.stdout || '').trim() || ('exit ' + res.code));
 								var info = {};
 								try { info = JSON.parse(res.stdout || '{}'); } catch (e) {}
-								ui.addNotification(null, E('p', {},
+								ui.addTimeLimitedNotification(null, E('p', {},
 									info.flushed
 										? '已将当前未落盘行为统计安全写入 NAND（UBIFS 稀疏压缩）。'
-										: '当前无新增未落盘流量或历史归档未开启，已跳过写入以保护闪存。'), 'info');
+										: '当前无新增未落盘流量或历史归档未开启，已跳过写入以保护闪存。'), 3500, 'notice');
 								return self.fetchPanelData();
 							}).catch(function(err) {
 								ui.addNotification(null, E('p', {}, ['落盘失败：' + (err && err.message ? err.message : String(err))]), 'danger');
@@ -1979,25 +1979,30 @@ return view.extend({
 			'value': (self.histRangeMode !== 'today' && self.histEnd) ? self.histEnd : latest
 		});
 
+		var histErrEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;' });
+
 		var doPurge = function(args) {
+			histErrEl.style.display = 'none';
 			return fs.exec('/usr/sbin/sqm-npu-ctl', args).then(function(res) {
 				if (res && res.code !== 0)
 					throw new Error((res.stderr || res.stdout || '').trim() || ('exit ' + res.code));
 				var info = {};
 				try { info = JSON.parse(res.stdout || '{}'); } catch (e) {}
 				ui.hideModal();
-				ui.addNotification(null, E('p', {},
+				ui.addTimeLimitedNotification(null, E('p', {},
 					'已清理 ' + (Number(info.deleted_files) || 0) + ' 天历史归档，释放 ' +
 					fmtBytes(info.freed_bytes || 0) +
-					(info.cleared_live ? '，并同步清空今日内存统计。' : '。')), 'info');
+					(info.cleared_live ? '，并同步清空今日内存统计。' : '。')), 3500, 'notice');
 				return self.fetchPanelData();
 			}).catch(function(err) {
-				ui.addNotification(null, E('p', {}, ['按日期清理失败：' + (err && err.message ? err.message : String(err))]), 'danger');
+				histErrEl.textContent = '按日期清理失败：' + (err && err.message ? err.message : String(err));
+				histErrEl.style.display = '';
 			});
 		};
 
 		ui.showModal('手动按日期清理终端行为历史', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
+				histErrEl,
 				E('div', { 'class': 'zsqm-muted' },
 					dates.length
 						? ('当前闪存已有归档：' + earliest + ' 至 ' + latest + '（共 ' + dates.length + ' 天，占用 ' + fmtBytes(hist.storage_bytes || 0) + '）。')
@@ -2046,37 +2051,44 @@ return view.extend({
 				E('div', { 'class': 'zsqm-muted' },
 					'提示：仅删除所选起止日期（含两端）对应的按天归档文件；若日期段覆盖今天，将同时清空今日内存统计。区间外的历史记录不受影响。')
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel')),
 				E('button', {
-					'class': 'cbi-button cbi-button-reset',
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-reset',
 					'click': function() { return doPurge(['hist-clear', 'all']); }
 				}, '清空全部历史'),
 				E('button', {
-					'class': 'cbi-button',
+					'type': 'button',
+					'class': 'btn cbi-button',
 					'click': function() {
 						var sv = String(startIn.value || '').trim();
 						if (!/^\d{4}-\d{2}-\d{2}$/.test(sv)) {
-							ui.addNotification(null, E('p', {}, '请输入有效的开始日期（将清理严格早于该日期的旧归档）。'), 'warning');
+							histErrEl.textContent = '请输入有效的开始日期（将清理严格早于该日期的旧归档）。';
+							histErrEl.style.display = '';
 							return;
 						}
+						histErrEl.style.display = 'none';
 						return doPurge(['hist-clear', 'before', sv]);
 					}
 				}, '清理早于开始日期'),
 				E('button', {
-					'class': 'cbi-button cbi-button-remove',
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-remove',
 					'click': function() {
 						var sv = String(startIn.value || '').trim();
 						var ev = String(endIn.value || '').trim();
 						if (!/^\d{4}-\d{2}-\d{2}$/.test(sv) || !/^\d{4}-\d{2}-\d{2}$/.test(ev) || sv > ev) {
-							ui.addNotification(null, E('p', {}, '请输入有效的起止日期（开始日期不能晚于结束日期）。'), 'warning');
+							histErrEl.textContent = '请输入有效的起止日期（开始日期不能晚于结束日期）。';
+							histErrEl.style.display = '';
 							return;
 						}
+						histErrEl.style.display = 'none';
 						return doPurge(['hist-clear', sv, ev]);
 					}
 				}, '清理所选日期段')
 			])
-		], 'zsqm-modal');
+		], 'cbi-modal', 'zsqm-modal');
 	},
 
 	openAppLimitModal: function(opts) {
@@ -2196,12 +2208,15 @@ return view.extend({
 			}, p[0]);
 		}));
 
+		var appLimErrEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;' });
+
 		var footerBtns = [
-			E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel'))
+			E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel'))
 		];
 		if (curLim) {
 			footerBtns.push(E('button', {
-				'class': 'cbi-button cbi-button-remove',
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-remove',
 				'click': function() {
 					var tv = targetSel.value || initTargetVal;
 					var mv = scopeSel.value || 'any';
@@ -2211,13 +2226,16 @@ return view.extend({
 			}, '解除限速'));
 		}
 		footerBtns.push(E('button', {
-			'class': 'cbi-button cbi-button-save',
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-save',
 			'click': function() {
 				var tv = String(targetSel.value || '').trim();
 				if (!tv) {
-					ui.addNotification(null, E('p', {}, '请先选择需要限速的应用或分类。'), 'warning');
+					appLimErrEl.textContent = '请先选择需要限速的应用或分类。';
+					appLimErrEl.style.display = '';
 					return;
 				}
+				appLimErrEl.style.display = 'none';
 				var mv = scopeSel.value || 'any';
 				var uk = Math.max(0, parseInt(upIn.value, 10) || 0);
 				var dk = Math.max(0, parseInt(dnIn.value, 10) || 0);
@@ -2241,6 +2259,7 @@ return view.extend({
 
 		ui.showModal('NPU L7 应用 / 分类硬件限速（PLCR-4K）', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
+				appLimErrEl,
 				E('div', { 'class': 'zsqm-muted' },
 					'直接将识别命中的应用或大类流绑定至 ZX279133 PLCR-4K 硬件双桶限速器，在 ZCAM/DDR 硬件快径内完成限速，零 CPU 负担且不影响同机其他正常业务满速运行（填 0 表示该方向不限速）。'),
 				E('label', { 'class': 'zsqm-field' }, [E('span', {}, '限速目标（应用或大类）：'), targetSel]),
@@ -2251,8 +2270,8 @@ return view.extend({
 				]),
 				E('div', {}, [E('span', { 'class': 'zsqm-muted' }, '常用带宽档位：'), presetRow])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, footerBtns)
-		], 'zsqm-modal');
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, footerBtns)
+		], 'cbi-modal', 'zsqm-modal');
 	},
 
 	/* 点击“实时 OAF 规则识别命中排行”中合并后的应用：查看每终端用量明细。
@@ -2375,11 +2394,12 @@ return view.extend({
 				: '设备侧全局命中按应用合并显示（同一应用的多条规则命中已累加）。')));
 
 		var footerBtns = [
-			E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, '关闭')
+			E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, '关闭')
 		];
 		if (Number(item.appId) > 0) {
-			footerBtns.unshift(E('button', {
-				'class': 'cbi-button cbi-button-action',
+			footerBtns.push(E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-action',
 				'click': function() {
 					ui.hideModal();
 					self.openAppLimitModal({
@@ -2393,12 +2413,12 @@ return view.extend({
 		}
 
 		ui.showModal(
-			[txt(title), txt(' — 各终端用量明细')],
+			String(title || '') + ' — 各终端用量明细',
 			[
 				E('div', { 'class': 'zsqm-modal-body' }, bodyKids),
-				E('div', { 'class': 'zsqm-modal-foot right' }, footerBtns)
+				E('div', { 'class': 'zsqm-modal-foot button-row right' }, footerBtns)
 			],
-			'zsqm-modal', 'zsqm-modal-wide'
+			'cbi-modal', 'zsqm-modal', 'zsqm-modal-wide'
 		);
 	},
 
@@ -2507,7 +2527,7 @@ return view.extend({
 			])
 		];
 
-		ui.showModal([cname + ' — 分类下各应用使用时长与流量明细'], [
+		ui.showModal(cname + ' — 分类下各应用使用时长与流量明细', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
 				E('div', { 'class': 'zsqm-subpanel', 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;' }, [
 					E('div', { 'class': 'zsqm-text-sec', 'style': 'font-size:12.5px;' }, [
@@ -2556,10 +2576,10 @@ return view.extend({
 					])
 				])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, '关闭')
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, '关闭')
 			])
-		], 'zsqm-modal', 'zsqm-modal-wide');
+		], 'cbi-modal', 'zsqm-modal', 'zsqm-modal-wide');
 	},
 
 	openMacPolicyModal: function(prefillMac, prefillName, existingSid, prefillL7) {
@@ -2801,8 +2821,11 @@ return view.extend({
 			return E('label', { 'style': 'display:inline-flex;align-items:center;gap:4px;font-size:12.5px;' }, [cb, w.label]);
 		}));
 
+		var polErrEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;' });
+
 		ui.showModal(existingSid ? '编辑企业级 L7 精准管控策略' : '新增企业级 L7 精准时段 / 配额管控策略', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
+				polErrEl,
 				E('label', { 'class': 'zsqm-field' }, [E('span', {}, '从行为画像快捷选择终端：'), devPick]),
 				E('div', { 'class': 'zsqm-form-grid-2' }, [
 					E('label', { 'class': 'zsqm-field' }, [E('span', {}, '终端备注名称：'), nameIn]),
@@ -2851,16 +2874,18 @@ return view.extend({
 					])
 				])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel')),
 				E('button', {
-					'class': 'cbi-button cbi-button-save',
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-save',
 					'click': function() {
 						var mac = String(macIn.value || '').trim().toLowerCase();
 						if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac) ||
 						    mac === '00:00:00:00:00:00' ||
 						    (parseInt(mac.slice(0, 2), 16) & 1) !== 0) {
-							ui.addNotification(null, E('p', {}, '请输入合法的单播终端 MAC 地址（格式如 aa:bb:cc:dd:ee:ff）。'), 'warning');
+							polErrEl.textContent = '请输入合法的单播终端 MAC 地址（格式如 aa:bb:cc:dd:ee:ff）。';
+							polErrEl.style.display = '';
 							return;
 						}
 						var picked = [];
@@ -2868,9 +2893,11 @@ return view.extend({
 							if (dayChecks[w.val].checked) picked.push(w.val);
 						});
 						if (!picked.length) {
-							ui.addNotification(null, E('p', {}, '请至少勾选一天生效星期。'), 'warning');
+							polErrEl.textContent = '请至少勾选一天生效星期。';
+							polErrEl.style.display = '';
 							return;
 						}
+						polErrEl.style.display = 'none';
 						var pickedCats = [];
 						Object.keys(catChecks).forEach(function(cid) {
 							if (catChecks[cid].checked) pickedCats.push(cid);
@@ -2928,7 +2955,7 @@ return view.extend({
 					}
 				}, '保存并立即生效')
 			])
-		], 'zsqm-modal', 'zsqm-modal-wide');
+		], 'cbi-modal', 'zsqm-modal', 'zsqm-modal-wide');
 	},
 
 	renderSchedulePanel: function() {
@@ -3391,8 +3418,8 @@ return view.extend({
 				else
 					ta.value = content;
 				customTextRef.value = ta.value;
-				ui.addNotification(null, E('p', {},
-					['已从文件「' + file.name + '」载入规则（' + (importMode === 'append' ? '追加合并' : '覆盖替换') + '），请点击「保存并热重载规则」立即生效。']), 'info');
+				ui.addTimeLimitedNotification(null, E('p', {},
+					['已从文件「' + file.name + '」载入规则（' + (importMode === 'append' ? '追加合并' : '覆盖替换') + '），请点击「保存并热重载规则」立即生效。']), 3500, 'notice');
 				fileInput.value = '';
 			};
 			reader.readAsText(file, 'UTF-8');
@@ -3567,10 +3594,11 @@ return view.extend({
 				]),
 				E('div', {}, [E('span', { 'class': 'zsqm-muted' }, '常用限速档位：'), flowPresetRow])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel')),
 				E('button', {
-					'class': 'cbi-button cbi-button-apply',
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-apply',
 					'click': function() {
 						var up = Math.max(0, parseInt(upIn.value, 10) || 0);
 						var dn = Math.max(0, parseInt(downIn.value, 10) || 0);
@@ -3587,7 +3615,7 @@ return view.extend({
 					}
 				}, _('Apply Hardware Limit'))
 			])
-		], 'zsqm-modal');
+		], 'cbi-modal', 'zsqm-modal');
 	},
 
 	openHostLimitModal: function(prefillTarget, prefillUp, prefillDown) {
@@ -3621,8 +3649,11 @@ return view.extend({
 			}, p[0]);
 		}));
 
+		var hostLimErrEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;' });
+
 		ui.showModal('整机硬件 MAC 令牌桶限速 (0x414/0x814)', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
+				hostLimErrEl,
 				E('label', { 'class': 'zsqm-field' }, [E('span', {}, '快捷选择在线设备：'), devPick]),
 				E('label', { 'class': 'zsqm-field' }, [E('span', {}, '目标终端 MAC 或内网 IP：'), targetIn]),
 				E('div', { 'class': 'zsqm-form-grid-2' }, [
@@ -3631,16 +3662,19 @@ return view.extend({
 				]),
 				E('div', {}, [E('span', { 'class': 'zsqm-muted' }, '常用带宽档位：'), hostPresetRow])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel')),
 				E('button', {
-					'class': 'cbi-button cbi-button-apply',
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-apply',
 					'click': function() {
 						var tgt = String(targetIn.value || '').trim();
 						if (!tgt) {
-							ui.addNotification(null, E('p', {}, '请输入有效的终端 MAC 或内网 IP 地址。'), 'warning');
+							hostLimErrEl.textContent = '请输入有效的终端 MAC 或内网 IP 地址。';
+							hostLimErrEl.style.display = '';
 							return;
 						}
+						hostLimErrEl.style.display = 'none';
 						var up = Math.max(0, parseInt(upIn.value, 10) || 0);
 						var dn = Math.max(0, parseInt(downIn.value, 10) || 0);
 						ui.hideModal();
@@ -3648,7 +3682,7 @@ return view.extend({
 					}
 				}, '保存限速')
 			])
-		], 'zsqm-modal');
+		], 'cbi-modal', 'zsqm-modal');
 	},
 
 	buildCapsSummaryTable: function(cd) {
@@ -3918,7 +3952,7 @@ return view.extend({
 		return fs.exec('/usr/sbin/sqm-npu-ctl', args).then(function(res) {
 			if (res && res.code !== 0)
 				throw new Error((res.stderr || res.stdout || '').trim() || ('exit ' + res.code));
-			if (okMsg) ui.addNotification(null, E('p', {}, [okMsg]), 'info');
+			if (okMsg) ui.addTimeLimitedNotification(null, E('p', {}, [okMsg]), 3000, 'notice');
 			return self.fetchPanelData();
 		}).catch(function(err) {
 			ui.addNotification(null, E('p', {}, ['执行操作失败：' + (err && err.message ? err.message : String(err))]), 'danger');
@@ -4271,7 +4305,7 @@ return view.extend({
 				ui.addNotification(null, E('p', {},
 					['配置已保存，但应用硬件流控策略返回异常：' + ((res.stderr || res.stdout || '').trim() || ('code ' + res.code))]), 'warning');
 			} else {
-				ui.addNotification(null, E('p', {}, ['已保存并应用 NPU 硬件流控配置。']), 'info');
+				ui.addTimeLimitedNotification(null, E('p', {}, ['已保存并应用 NPU 硬件流控配置。']), 3000, 'notice');
 			}
 			return self.fetchPanelData();
 		}).catch(function(err) {

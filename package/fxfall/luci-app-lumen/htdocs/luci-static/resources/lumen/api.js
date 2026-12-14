@@ -479,7 +479,7 @@ function openAcmeIssueModal(certId, onFinished) {
 	ui.showModal(_('SSL 证书签发 — ') + certId, [
 		stageEl,
 		timerEl,
-		E('div', { 'class': 'right' }, [
+		E('div', { 'class': 'button-row' }, [
 			E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-neutral',
@@ -489,7 +489,7 @@ function openAcmeIssueModal(certId, onFinished) {
 				}
 			}, _('后台运行并关闭窗口'))
 		])
-	]);
+	], 'cbi-modal');
 
 	var pollLoop = function() {
 		if (closed) return;
@@ -611,7 +611,7 @@ function renderStatusBar(st, actionButtons) {
 function triggerBackupDownload() {
 	ui.showModal(_('导出配置与证书备份'), [
 		E('p', { 'class': 'spinning' }, _('正在打包 /etc/config/lumen 与 /etc/lumen 证书库...'))
-	]);
+	], 'cbi-modal');
 	return callExportBackup().then(function(res) {
 		if (!res || !res.ok)
 			throw new Error((res && res.error) || 'export error');
@@ -625,11 +625,10 @@ function triggerBackupDownload() {
 		var objUrl = URL.createObjectURL(blob);
 		ui.showModal(_('备份包已生成'), [
 			E('p', {}, _('包含全部规则配置与已签发 SSL 证书私钥，请妥善保管：')),
-			E('div', { 'class': 'right', 'style': 'margin-top:12px;' }, [
+			E('div', { 'class': 'button-row' }, [
 				E('button', {
 					'type': 'button',
 					'class': 'btn cbi-button cbi-button-neutral',
-					'style': 'margin-right:8px;',
 					'click': function() {
 						URL.revokeObjectURL(objUrl);
 						ui.hideModal();
@@ -647,7 +646,7 @@ function triggerBackupDownload() {
 					}
 				}, _('下载 ') + fname)
 			])
-		]);
+		], 'cbi-modal');
 	}).catch(function(err) {
 		ui.hideModal();
 		ui.addNotification(null, E('p', _('备份导出失败：') + (err.message || err)), 'danger');
@@ -658,7 +657,7 @@ function triggerBackupRestore(onRestored) {
 	return ui.uploadFile('/tmp/lumen_restore.tar.gz').then(function() {
 		ui.showModal(_('恢复备份'), [
 			E('p', { 'class': 'spinning' }, _('正在校验归档安全性并恢复配置与证书...'))
-		]);
+		], 'cbi-modal');
 		return callImportBackup(true);
 	}).then(function(res) {
 		ui.hideModal();

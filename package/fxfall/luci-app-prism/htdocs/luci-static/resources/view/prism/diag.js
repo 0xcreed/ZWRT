@@ -78,7 +78,7 @@ return view.extend({
 			var targetLabel = coreTypeDisplay(targetCt);
 			var statusLine = E('p', { 'class': 'spinning', 'style': 'line-height:1.6;' },
 				_('正在查询 ') + targetLabel + _(' 版本清单并建立下载连接…'));
-			ui.showModal(_('在线下载核心组件 (') + targetLabel + ')', [ statusLine ]);
+			ui.showModal(_('在线下载核心组件 (') + targetLabel + ')', [ statusLine ], 'cbi-modal');
 
 			var stageLabels = {
 				checking: _('正在查询远端构建版本清单…'),
