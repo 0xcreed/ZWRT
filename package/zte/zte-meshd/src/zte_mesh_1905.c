@@ -354,6 +354,7 @@ void i1905_init(struct i1905_ctx *ctx, const uint8_t al_mac[6],
 	ctx->beacon_int_ms = 100;
 	ctx->ieee80211k = true;
 	ctx->ieee80211v = true;
+	ctx->smart_connect = true;
 	ctx->band_steer = true;
 	ctx->roam_rssi_2g = -78;
 	ctx->roam_rssi_5g = -74;
@@ -561,6 +562,8 @@ static void build_tplink_identity_token(const struct i1905_ctx *ctx,
 					uint8_t tok_out[32])
 {
 	const char *ssid = (ssid_opt && ssid_opt[0] != '\0') ? ssid_opt : NULL;
+	if (!ssid && ctx->tp_token_ssid[0] != '\0')
+		ssid = ctx->tp_token_ssid;
 	if (!ssid) {
 		for (uint8_t i = 0; i < ctx->bss_count && i < I1905_MAX_BSS_SLOTS; i++) {
 			if (ctx->bss[i].enabled && !ctx->bss[i].is_backhaul &&
@@ -826,6 +829,11 @@ static int tp_send_encrypted_cmdu(struct i1905_ctx *ctx, int ifindex,
 static void tp_send_passthrough_ds(struct i1905_ctx *ctx, int ifindex,
 				   const uint8_t dst_mac[6],
 				   const char *req_id, const char *json);
+static void tp_send_wlan_get(struct i1905_ctx *ctx, int ifindex,
+			     const struct i1905_peer *peer);
+static int tp_send_wireless_config_peer(struct i1905_ctx *ctx,
+					struct i1905_peer *peer,
+					bool compat_psk, bool bands_only);
 
 /*
  * Unified peer-aware CMDU transmitter (DEF-08):
@@ -2272,16 +2280,205 @@ static size_t json_escape_copy(char *dst, size_t cap, const char *src)
  *    wireless JSON), and 0x1020 MACAddress.
  *  - Outside 0x100E: 0x1049 V2 sub 0x06 (cap_al_mac).
  */
+static void tp_select_host_bss(const struct i1905_ctx *ctx,
+			       const struct i1905_bss_cfg **out_2g,
+			       const struct i1905_bss_cfg **out_5g,
+			       bool *out_bs_enable)
+{
+	const struct i1905_bss_cfg *b2 = NULL;
+	const struct i1905_bss_cfg *b5 = NULL;
+
+	if (ctx) {
+		for (uint8_t i = 0; i < ctx->bss_count && i < I1905_MAX_BSS_SLOTS; i++) {
+			const struct i1905_bss_cfg *slot = &ctx->bss[i];
+			if (!slot->enabled || slot->is_backhaul || slot->ssid[0] == '\0')
+				continue;
+			if (!b2 && (slot->band_mask & 0x01U) != 0U)
+				b2 = slot;
+			if (!b5 && (slot->band_mask & 0x02U) != 0U)
+				b5 = slot;
+		}
+	}
+
+	bool bs_en = false;
+	if (ctx && ctx->smart_connect && b2 && b5) {
+		if (b2 == b5 ||
+		    (strcmp(b2->ssid, b5->ssid) == 0 &&
+		     strcmp(b2->key, b5->key) == 0 &&
+		     b2->wsc_auth == b5->wsc_auth &&
+		     b2->hidden == b5->hidden))
+			bs_en = true;
+	}
+
+	if (out_2g)
+		*out_2g = b2;
+	if (out_5g)
+		*out_5g = b5;
+	if (out_bs_enable)
+		*out_bs_enable = bs_en;
+}
+
+static const char *tp_auth_str(uint16_t wsc_auth, bool compat_psk)
+{
+	if (!compat_psk && (wsc_auth == 0x0060U || wsc_auth == 0x0040U))
+		return "3"; /* WPA2-PSK / WPA3-SAE (TL-7DR6430 wireless.cap) */
+	return "0"; /* WPA-PSK / WPA2-PSK */
+}
+
+static int tp_fmt_band_fields(char *dst, size_t cap,
+			      const struct i1905_bss_cfg *bss,
+			      bool is_bs, bool bs_en, bool compat_psk)
+{
+	if (!bss || !bss->enabled || bss->ssid[0] == '\0') {
+		if (is_bs)
+			return snprintf(dst, cap, "\"bs_enable\":\"%s\",\"wifi_enable\":\"0\"",
+					bs_en ? "1" : "0");
+		return snprintf(dst, cap, "\"enable\":\"0\"");
+	}
+
+	char essid[132], ekey[132];
+	const char *key = (bss->wsc_auth != 0x0001U) ? bss->key : "";
+	bool has_key = (key[0] != '\0');
+	const char *brd = bss->hidden ? "0" : "1";
+	int n;
+
+	json_escape_copy(essid, sizeof(essid), bss->ssid);
+	json_escape_copy(ekey, sizeof(ekey), key);
+
+	if (is_bs) {
+		if (has_key)
+			n = snprintf(dst, cap,
+				     "\"bs_enable\":\"%s\",\"wifi_enable\":\"1\","
+				     "\"ssid\":\"%s\",\"ssidbrd\":\"%s\","
+				     "\"encryption\":\"1\",\"key\":\"%s\",\"auth\":\"%s\",\"cipher\":\"1\"",
+				     bs_en ? "1" : "0", essid, brd, ekey,
+				     tp_auth_str(bss->wsc_auth, compat_psk));
+		else
+			n = snprintf(dst, cap,
+				     "\"bs_enable\":\"%s\",\"wifi_enable\":\"1\","
+				     "\"ssid\":\"%s\",\"ssidbrd\":\"%s\","
+				     "\"encryption\":\"0\",\"key\":\"\"",
+				     bs_en ? "1" : "0", essid, brd);
+	} else {
+		if (has_key)
+			n = snprintf(dst, cap,
+				     "\"enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"%s\","
+				     "\"encryption\":\"1\",\"key\":\"%s\",\"auth\":\"%s\",\"cipher\":\"1\"",
+				     essid, brd, ekey,
+				     tp_auth_str(bss->wsc_auth, compat_psk));
+		else
+			n = snprintf(dst, cap,
+				     "\"enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"%s\","
+				     "\"encryption\":\"0\",\"key\":\"\"",
+				     essid, brd);
+	}
+
+	zm_memzero_explicit(ekey, sizeof(ekey));
+	return n;
+}
+
+static int tp_build_wireless_json(const struct i1905_ctx *ctx,
+				  bool for_m8, bool compat_psk, bool bands_only,
+				  char *out, size_t out_cap)
+{
+	const struct i1905_bss_cfg *b2 = NULL;
+	const struct i1905_bss_cfg *b5 = NULL;
+	bool bs_en = false;
+	char f_bs[340], f_2g[320], f_5g[320];
+	int n_bs = 0, n_2g = 0, n_5g = 0, jn = -1;
+
+	tp_select_host_bss(ctx, &b2, &b5, &bs_en);
+
+	if (!for_m8 && !b2 && !b5) {
+		return snprintf(out, out_cap,
+				"{\"method\":\"set\",\"wireless\":{"
+				"\"wlan_bs\":{\"wifi_enable\":\"0\"},"
+				"\"wlan_host_2g\":{\"enable\":\"0\"},"
+				"\"wlan_host_5g\":{\"enable\":\"0\"}}}");
+	}
+
+	const struct i1905_bss_cfg *bs_ref = b2 ? b2 : b5;
+	struct i1905_bss_cfg fallback_bss;
+	if (for_m8 && !b2 && !b5) {
+		memset(&fallback_bss, 0, sizeof(fallback_bss));
+		fallback_bss.enabled = true;
+		snprintf(fallback_bss.ssid, sizeof(fallback_bss.ssid), "ZWRT");
+		fallback_bss.wsc_auth = 0x0001U;
+		b2 = &fallback_bss;
+		b5 = &fallback_bss;
+		bs_ref = &fallback_bss;
+		bs_en = ctx ? ctx->smart_connect : true;
+	}
+
+	if (!bands_only) {
+		if (!for_m8 && !bs_en) {
+			n_bs = snprintf(f_bs, sizeof(f_bs), "\"bs_enable\":\"0\",\"wifi_enable\":\"1\"");
+		} else {
+			n_bs = tp_fmt_band_fields(f_bs, sizeof(f_bs), bs_ref,
+						  true, bs_en, compat_psk);
+		}
+	}
+	n_2g = tp_fmt_band_fields(f_2g, sizeof(f_2g), b2, false, false, compat_psk);
+	n_5g = tp_fmt_band_fields(f_5g, sizeof(f_5g), b5, false, false, compat_psk);
+
+	if ((!bands_only && (n_bs <= 0 || (size_t)n_bs >= sizeof(f_bs))) ||
+	    n_2g <= 0 || (size_t)n_2g >= sizeof(f_2g) ||
+	    n_5g <= 0 || (size_t)n_5g >= sizeof(f_5g)) {
+		jn = -1;
+	} else if (for_m8) {
+		jn = snprintf(out, out_cap,
+			      "{\"wifi-web\":{"
+			      "\"wlan_bs\":{%s},"
+			      "\"wlan_host_2g\":{%s},"
+			      "\"wlan_host_5g\":{%s}}}",
+			      f_bs, f_2g, f_5g);
+	} else if (bands_only) {
+		jn = snprintf(out, out_cap,
+			      "{\"method\":\"set\",\"wireless\":{"
+			      "\"wlan_host_2g\":{%s},"
+			      "\"wlan_host_5g\":{%s}}}",
+			      f_2g, f_5g);
+	} else {
+		jn = snprintf(out, out_cap,
+			      "{\"method\":\"set\",\"wireless\":{"
+			      "\"wlan_bs\":{%s},"
+			      "\"wlan_host_2g\":{%s},"
+			      "\"wlan_host_5g\":{%s}}}",
+			      f_bs, f_2g, f_5g);
+	}
+
+	zm_memzero_explicit(f_bs, sizeof(f_bs));
+	zm_memzero_explicit(f_2g, sizeof(f_2g));
+	zm_memzero_explicit(f_5g, sizeof(f_5g));
+	if (jn <= 0 || (size_t)jn >= out_cap)
+		return -1;
+	return jn;
+}
+
+/*
+ * Build TP-Link EasyMesh (TL-7DR6430 dms) M8 encrypted settings plaintext.
+ * Clean-room interoperable layout derived from WSC 2.0 + TP-Link public CSM v1:
+ *  - 0x100E Credential containing: 0x1026/0x1045/0x1003/0x100F/0x1027 (hidden
+ *    backhaul credential & mesh_id), 0x1049 V1 Identity IE (CRC-32 of PKr),
+ *    V2 sub 0x03 (32B Mesh token), V2 sub 0x04 (identity_ver=0x0000),
+ *    V2 sub 0x02 (LZMA1-compressed CSM v1 wireless JSON), and 0x1020 MACAddress.
+ *  - Outside 0x100E: 0x1049 V2 sub 0x06 (cap_al_mac).
+ */
 static bool wsc_put_tplink_m8_credential(const struct i1905_ctx *ctx,
 					 const struct wsc_registrar_sess *s,
-					 const struct i1905_bss_cfg *bss,
 					 uint8_t *plain, size_t plain_cap,
 					 size_t *poff)
 {
-	uint8_t cred[1088];
+	uint8_t cred[1152];
 	size_t coff = 0;
-	const char *ssid = (bss && bss->ssid[0] != '\0') ? bss->ssid : "ZWRT";
-	const char *key = (bss && bss->wsc_auth != 0x0001U) ? bss->key : "";
+	const struct i1905_bss_cfg *b2 = NULL;
+	const struct i1905_bss_cfg *b5 = NULL;
+	bool bs_en = false;
+	tp_select_host_bss(ctx, &b2, &b5, &bs_en);
+	const struct i1905_bss_cfg *primary = b2 ? b2 : b5;
+	const char *ssid = (primary && primary->ssid[0] != '\0') ? primary->ssid : "ZWRT";
+	const char *tok_seed = (ctx->tp_token_ssid[0] != '\0') ? ctx->tp_token_ssid : ssid;
+	const char *key = (primary && primary->wsc_auth != 0x0001U) ? primary->key : "";
 	bool has_key = (key[0] != '\0');
 	uint8_t mid_buf[9];
 	char bh_ssid[9];
@@ -2294,42 +2491,17 @@ static bool wsc_put_tplink_m8_credential(const struct i1905_ctx *ctx,
 	bh_ssid[8] = '\0';
 
 	/* 1. Build TPDS wireless JSON inside CSM v1 container (84B header + 34B mod header + JSON) */
-	char essid[132], ekey[132], jbuf[768];
-	json_escape_copy(essid, sizeof(essid), ssid);
-	json_escape_copy(ekey, sizeof(ekey), key);
-	int jn;
-	if (has_key) {
-		jn = snprintf(jbuf, sizeof(jbuf),
-			      "{\"wifi-web\":{"
-			      "\"wlan_bs\":{\"bs_enable\":\"1\",\"wifi_enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"1\","
-			      "\"encryption\":\"1\",\"key\":\"%s\",\"auth\":\"3\",\"cipher\":\"1\"},"
-			      "\"wlan_host_2g\":{\"enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"1\","
-			      "\"encryption\":\"1\",\"key\":\"%s\",\"auth\":\"3\",\"cipher\":\"1\"},"
-			      "\"wlan_host_5g\":{\"enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"1\","
-			      "\"encryption\":\"1\",\"key\":\"%s\",\"auth\":\"3\",\"cipher\":\"1\"}}}",
-			      essid, ekey, essid, ekey, essid, ekey);
-	} else {
-		jn = snprintf(jbuf, sizeof(jbuf),
-			      "{\"wifi-web\":{"
-			      "\"wlan_bs\":{\"bs_enable\":\"1\",\"wifi_enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"1\","
-			      "\"encryption\":\"0\",\"key\":\"\"},"
-			      "\"wlan_host_2g\":{\"enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"1\","
-			      "\"encryption\":\"0\",\"key\":\"\"},"
-			      "\"wlan_host_5g\":{\"enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"1\","
-			      "\"encryption\":\"0\",\"key\":\"\"}}}",
-			      essid, essid, essid);
-	}
+	char jbuf[1088];
+	int jn = tp_build_wireless_json(ctx, true, false, false, jbuf, sizeof(jbuf));
 	if (jn <= 0 || (size_t)jn >= sizeof(jbuf)) {
-		zm_memzero_explicit(ekey, sizeof(ekey));
 		zm_memzero_explicit(jbuf, sizeof(jbuf));
 		return false;
 	}
 
-	uint8_t uncomp[1024];
+	uint8_t uncomp[1280];
 	size_t mod_payload_len = 34U + (size_t)jn;
 	size_t uncomp_len = 84U + mod_payload_len;
 	if (uncomp_len > sizeof(uncomp)) {
-		zm_memzero_explicit(ekey, sizeof(ekey));
 		zm_memzero_explicit(jbuf, sizeof(jbuf));
 		return false;
 	}
@@ -2341,13 +2513,12 @@ static bool wsc_put_tplink_m8_credential(const struct i1905_ctx *ctx,
 	memcpy(uncomp + 118U, jbuf, (size_t)jn);
 	zm_md5(uncomp + 84U, mod_payload_len, uncomp);
 
-	uint8_t cfg_blob[700];
+	uint8_t cfg_blob[840];
 	size_t lzma_len = 0;
 	if (zm_lzma1_compress(uncomp, uncomp_len, cfg_blob + 8U,
 			      sizeof(cfg_blob) - 8U, &lzma_len) < 0 ||
 	    8U + lzma_len > sizeof(cfg_blob)) {
 		zm_memzero_explicit(uncomp, sizeof(uncomp));
-		zm_memzero_explicit(ekey, sizeof(ekey));
 		zm_memzero_explicit(jbuf, sizeof(jbuf));
 		return false;
 	}
@@ -2355,7 +2526,6 @@ static bool wsc_put_tplink_m8_credential(const struct i1905_ctx *ctx,
 	wr_be32(cfg_blob + 4U, (uint32_t)lzma_len);
 	size_t cfg_blob_len = 8U + lzma_len;
 	zm_memzero_explicit(uncomp, sizeof(uncomp));
-	zm_memzero_explicit(ekey, sizeof(ekey));
 	zm_memzero_explicit(jbuf, sizeof(jbuf));
 
 	/* 2. Build 0x1049 V1 Identity IE: CRC-32(PKr, 192) LE bytes at payload[4,6,8,10] */
@@ -2376,7 +2546,7 @@ static bool wsc_put_tplink_m8_credential(const struct i1905_ctx *ctx,
 	tp_tok[0] = 0x00U; tp_tok[1] = 0x0AU; tp_tok[2] = 0xEBU;
 	tp_tok[3] = 0x00U; tp_tok[4] = 0x00U; tp_tok[5] = 0x02U; tp_tok[6] = 0x02U;
 	tp_tok[7] = 0x03U; tp_tok[8] = 0x00U; tp_tok[9] = 0x20U;
-	build_tplink_identity_token(ctx, ssid, tp_tok + 10U);
+	build_tplink_identity_token(ctx, tok_seed, tp_tok + 10U);
 
 	/* 4. Build 0x1049 V2 sub 0x04 (identity_ver = 0x0000) */
 	static const uint8_t tp_ver[12] = {
@@ -2385,7 +2555,7 @@ static bool wsc_put_tplink_m8_credential(const struct i1905_ctx *ctx,
 	};
 
 	/* 5. Build 0x1049 V2 sub 0x02 (WPS_TP_ID_JSON_CONFIG) */
-	uint8_t tp_cfg[720];
+	uint8_t tp_cfg[864];
 	if (12U + cfg_blob_len > sizeof(tp_cfg))
 		return false;
 	tp_cfg[0] = 0x00U; tp_cfg[1] = 0x0AU; tp_cfg[2] = 0xEBU;
@@ -2555,14 +2725,7 @@ static void handle_controller_wsc_m7(struct i1905_ctx *ctx, int rx_ifindex,
 		return;
 
 	if (s->is_tplink_ez) {
-		const struct i1905_bss_cfg *primary = NULL;
-		for (uint8_t i = 0; i < ctx->bss_count && i < I1905_MAX_BSS_SLOTS; i++) {
-			if (!ctx->bss[i].enabled)
-				continue;
-			if (!primary || (!ctx->bss[i].is_backhaul && primary->is_backhaul))
-				primary = &ctx->bss[i];
-		}
-		if (!wsc_put_tplink_m8_credential(ctx, s, primary, p8, sizeof(p8), &poff)) {
+		if (!wsc_put_tplink_m8_credential(ctx, s, p8, sizeof(p8), &poff)) {
 			emit_diag_event(ctx, now_mono, src_mac, rx_ifname, "wsc_m7_err",
 					"TP-Link M8 credential build failed");
 			zm_memzero_explicit(p8, sizeof(p8));
@@ -3015,6 +3178,23 @@ int i1905_broadcast_renew(struct i1905_ctx *ctx)
 				    CMDU_AP_AUTOCONFIG_RENEW, alloc_mid(ctx),
 				    true, tlvs, off);
 	}
+
+	/*
+	 * TP-Link EasyMesh REs drop plaintext CMDU 0x000A once pairwise encryption
+	 * is established (dms @ 0x6e5cd8 whitelist excludes 0x000A). Push updated
+	 * wlan_bs / wlan_host_2g / wlan_host_5g directly via encrypted sub=0x6A TPDS.
+	 */
+	for (unsigned int i = 0; i < I1905_MAX_PEERS; i++) {
+		struct i1905_peer *p = &ctx->peers[i];
+		if (!p->used || !p->is_tplink_ez || !p->tp_pw_ready)
+			continue;
+		if (p->tp_ageout_until_mono > 0 && ctx->last_disc_mono > 0 &&
+		    p->tp_ageout_until_mono > ctx->last_disc_mono)
+			continue;
+		p->tp_wlan_sync_tries = 0;
+		p->tp_wlan_sync_mono = 0;
+		(void)tp_send_wireless_config_peer(ctx, p, false, false);
+	}
 	return rc;
 }
 
@@ -3454,6 +3634,25 @@ int i1905_send_tplink_txpower(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6]
 	tp_send_passthrough_ds(ctx, peer->rx_ifindex > 0 ? peer->rx_ifindex : ctx->default_ifindex,
 			       peer->src_mac, rid, json);
 	return 0;
+}
+
+int i1905_send_tplink_wireless_config(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6])
+{
+	struct i1905_peer *peer = NULL;
+
+	if (!ctx || !dst_al_mac)
+		return -EINVAL;
+	for (unsigned int i = 0; i < I1905_MAX_PEERS; i++) {
+		if (ctx->peers[i].used && memcmp(ctx->peers[i].al_mac, dst_al_mac, 6) == 0) {
+			peer = &ctx->peers[i];
+			break;
+		}
+	}
+	if (!peer || !peer->is_tplink_ez || !peer->tp_pw_ready)
+		return -ENOTCONN;
+	peer->tp_wlan_sync_tries = 0;
+	peer->tp_wlan_sync_mono = 0;
+	return tp_send_wireless_config_peer(ctx, peer, false, false);
 }
 
 int i1905_send_tplink_reboot(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6])
@@ -3978,13 +4177,13 @@ static void tp_send_passthrough_ds(struct i1905_ctx *ctx, int ifindex,
 				   const uint8_t dst_mac[6],
 				   const char *req_id, const char *json)
 {
-	uint8_t pay[512], inner[640];
+	uint8_t pay[1152], inner[1280];
 	size_t poff = 0, ioff = 0;
 	uint8_t dir = 0x00U;
 	size_t id_len = strlen(req_id);
 	size_t j_len = strlen(json) + 1U; /* include NUL for jsonObjectFromString */
 
-	if (id_len == 0U || id_len > 31U || j_len > 440U)
+	if (id_len == 0U || id_len > 31U || j_len > 1080U)
 		return;
 	if (!tp_sub_tlv_put(pay, sizeof(pay), &poff, 0x02U, req_id, (uint16_t)id_len) ||
 	    !tp_sub_tlv_put(pay, sizeof(pay), &poff, 0x03U, &dir, 1U) ||
@@ -4000,6 +4199,142 @@ static void tp_send_passthrough_ds(struct i1905_ctx *ctx, int ifindex,
 		(void)tp_send_encrypted_cmdu(ctx, ifindex, dst_mac,
 					     CMDU_VENDOR_SPECIFIC, alloc_mid(ctx),
 					     false, 0x6AU, inner, ioff);
+}
+
+static void tp_send_wlan_get(struct i1905_ctx *ctx, int ifindex,
+			     const struct i1905_peer *peer)
+{
+	if (!ctx || !peer)
+		return;
+	if (peer->tp_wlan_no_bs) {
+		tp_send_passthrough_ds(ctx, ifindex, peer->src_mac, "wlan_get_2",
+			"{\"method\":\"get\",\"wireless\":{\"name\":[\"wlan_host_2g\",\"wlan_host_5g\"]}}");
+	} else {
+		tp_send_passthrough_ds(ctx, ifindex, peer->src_mac, "wlan_get",
+			"{\"method\":\"get\",\"wireless\":{\"name\":[\"wlan_bs\",\"wlan_host_2g\",\"wlan_host_5g\"]}}");
+	}
+}
+
+static int tp_send_wireless_config_peer(struct i1905_ctx *ctx,
+					struct i1905_peer *peer,
+					bool compat_psk, bool bands_only)
+{
+	char json[1080];
+	int jn, out_if;
+	const char *rid;
+
+	if (!ctx || !peer || !peer->is_tplink_ez || !peer->tp_pw_ready)
+		return -ENOTCONN;
+	jn = tp_build_wireless_json(ctx, false, compat_psk, bands_only,
+				    json, sizeof(json));
+	if (jn <= 0 || (size_t)jn >= sizeof(json)) {
+		zm_memzero_explicit(json, sizeof(json));
+		return -ENOSPC;
+	}
+	out_if = (peer->rx_ifindex > 0) ? peer->rx_ifindex : ctx->default_ifindex;
+	rid = compat_psk ? "wlan_set_c" : (bands_only ? "wlan_set_2" : "wlan_set");
+	tp_send_passthrough_ds(ctx, out_if, peer->src_mac, rid, json);
+	zm_memzero_explicit(json, sizeof(json));
+	return 0;
+}
+
+static bool extract_json_subobj_str(const char *jstr, const char *sec_quoted,
+				    const char *key_quoted, char *out, size_t out_cap)
+{
+	const char *sec, *lb, *rb, *p;
+	size_t o = 0;
+
+	if (!jstr || !sec_quoted || !key_quoted || !out || out_cap == 0U)
+		return false;
+	sec = strstr(jstr, sec_quoted);
+	if (!sec)
+		return false;
+	lb = strchr(sec + strlen(sec_quoted), '{');
+	if (!lb)
+		return false;
+	rb = strchr(lb + 1, '}');
+	if (!rb)
+		return false;
+	p = strstr(lb + 1, key_quoted);
+	if (!p || p >= rb)
+		return false;
+	p += strlen(key_quoted);
+	while (p < rb && (*p == ' ' || *p == '\t' || *p == ':'))
+		p++;
+	if (p >= rb)
+		return false;
+	if (*p == '"') {
+		p++;
+		while (p < rb && *p != '"' && o + 1U < out_cap) {
+			if (*p == '\\' && p + 1 < rb)
+				p++;
+			out[o++] = *p++;
+		}
+	} else {
+		while (p < rb && *p != ',' && *p != '}' && *p != ' ' && o + 1U < out_cap)
+			out[o++] = *p++;
+	}
+	out[o] = '\0';
+	return true;
+}
+
+static bool tp_band_json_matches(const char *jstr, const char *sec_quoted,
+				 const struct i1905_bss_cfg *bss)
+{
+	char val[72];
+
+	if (!extract_json_subobj_str(jstr, sec_quoted, "\"enable\"", val, sizeof(val)))
+		return true; /* section absent: cannot assert mismatch */
+	if (!bss || !bss->enabled || bss->ssid[0] == '\0')
+		return (strcmp(val, "0") == 0);
+	if (strcmp(val, "1") != 0)
+		return false;
+	if (extract_json_subobj_str(jstr, sec_quoted, "\"ssid\"", val, sizeof(val)) &&
+	    strcmp(val, bss->ssid) != 0)
+		return false;
+	if (extract_json_subobj_str(jstr, sec_quoted, "\"ssidbrd\"", val, sizeof(val)) &&
+	    strcmp(val, bss->hidden ? "0" : "1") != 0)
+		return false;
+	bool want_enc = (bss->wsc_auth != 0x0001U && bss->key[0] != '\0');
+	if (extract_json_subobj_str(jstr, sec_quoted, "\"encryption\"", val, sizeof(val)) &&
+	    strcmp(val, want_enc ? "1" : "0") != 0)
+		return false;
+	if (want_enc &&
+	    extract_json_subobj_str(jstr, sec_quoted, "\"key\"", val, sizeof(val)) &&
+	    val[0] != '\0' && strcmp(val, bss->key) != 0)
+		return false;
+	return true;
+}
+
+static bool tp_wlan_drift_detected(const struct i1905_ctx *ctx,
+				   const struct i1905_peer *peer,
+				   bool *bs_ok_out)
+{
+	const struct i1905_bss_cfg *b2 = NULL;
+	const struct i1905_bss_cfg *b5 = NULL;
+	bool want_bs = false, bs_ok = true;
+	char val[32];
+
+	if (bs_ok_out)
+		*bs_ok_out = false;
+	if (!ctx || !peer || peer->tp_wlan_json[0] == '\0')
+		return false;
+	tp_select_host_bss(ctx, &b2, &b5, &want_bs);
+
+	if ((b2 || b5) &&
+	    extract_json_subobj_str(peer->tp_wlan_json, "\"wlan_bs\"", "\"bs_enable\"",
+				    val, sizeof(val))) {
+		bs_ok = (strcmp(val, want_bs ? "1" : "0") == 0);
+	}
+	if (bs_ok_out)
+		*bs_ok_out = bs_ok;
+	if (!bs_ok)
+		return true;
+	if (!tp_band_json_matches(peer->tp_wlan_json, "\"wlan_host_2g\"", b2))
+		return true;
+	if (!tp_band_json_matches(peer->tp_wlan_json, "\"wlan_host_5g\"", b5))
+		return true;
+	return false;
 }
 
 /* Register CAP AL MAC into RE's /mapd/topology_db via sub=0x6A so parse_cmdu_message calls netif_eth_set_bh() */
@@ -4400,10 +4735,16 @@ static void tp_handle_vendor_sub(struct i1905_ctx *ctx, struct i1905_peer *peer,
 			peer->tp_ageout_done = false;
 			peer->tp_ageout_until_mono = 0;
 			peer->tp_poll_step = 0;
+			peer->tp_pmk_alt = false;
+			peer->tp_wlan_sync_tries = 0;
+			peer->tp_wlan_sync_mono = 0;
 			for (unsigned int fi = 0; fi < 8U; fi++) {
 				if (ctx->frags[fi].used && memcmp(ctx->frags[fi].src_mac, src_mac, 6U) == 0)
 					ctx->frags[fi].used = false;
 			}
+		} else if (!peer->tp_pw_ready && ctx->tp_token_ssid[0] != '\0') {
+			/* RE retried 0x53 with same ANonce: toggle token seed fallback */
+			peer->tp_pmk_alt = !peer->tp_pmk_alt;
 		}
 		uint8_t z32[32] = { 0 };
 		if (anonce_changed || memcmp(peer->tp_snonce, z32, 32U) == 0) {
@@ -4412,7 +4753,17 @@ static void tp_handle_vendor_sub(struct i1905_ctx *ctx, struct i1905_peer *peer,
 		}
 
 		uint8_t tok[32], mid_buf[9];
-		build_tplink_identity_token(ctx, NULL, tok);
+		const char *alt_ssid = NULL;
+		if (peer->tp_pmk_alt) {
+			for (uint8_t bi = 0; bi < ctx->bss_count && bi < I1905_MAX_BSS_SLOTS; bi++) {
+				if (ctx->bss[bi].enabled && !ctx->bss[bi].is_backhaul &&
+				    ctx->bss[bi].ssid[0] != '\0') {
+					alt_ssid = ctx->bss[bi].ssid;
+					break;
+				}
+			}
+		}
+		build_tplink_identity_token(ctx, alt_ssid, tok);
 		if (!ctx->tp_pmk_valid || memcmp(ctx->tp_pmk_token, tok, 32U) != 0) {
 			build_tplink_ctrl_mesh_id(ctx, mid_buf);
 			zm_pbkdf2_hmac_sha1(tok, 32U, mid_buf + 1U, 8U, 4096U, ctx->tp_pmk, 32U);
@@ -4630,15 +4981,56 @@ static void tp_handle_vendor_sub(struct i1905_ctx *ctx, struct i1905_peer *peer,
 			}
 		} else if (strcmp(rid, "port_get") == 0) {
 			(void)store_sanitized_json_utf8(js_raw, jlen, peer->tp_port_json, sizeof(peer->tp_port_json));
-		} else if (strcmp(rid, "wlan_get") == 0) {
-			(void)store_sanitized_json_utf8(js_raw, jlen, peer->tp_wlan_json, sizeof(peer->tp_wlan_json));
+		} else if (strcmp(rid, "wlan_get") == 0 || strcmp(rid, "wlan_get_2") == 0) {
+			if (strcmp(rid, "wlan_get") == 0 &&
+			    !memmem(js, jlen, "wlan_host_2g", 12) &&
+			    !memmem(js, jlen, "\"error_code\":0", 14)) {
+				peer->tp_wlan_no_bs = true;
+				tp_send_wlan_get(ctx, rx_ifindex, peer);
+			} else {
+				(void)store_sanitized_json_utf8(js_raw, jlen, peer->tp_wlan_json, sizeof(peer->tp_wlan_json));
+				if (ctx->is_controller && peer->tp_pw_ready && peer->tp_topo_synced &&
+				    peer->tp_ageout_until_mono <= now_mono &&
+				    peer->tp_wlan_sync_tries < 2U &&
+				    (now_mono - peer->tp_wlan_sync_mono) >= 15) {
+					bool bs_ok = false;
+					if (tp_wlan_drift_detected(ctx, peer, &bs_ok)) {
+						bool want_bs = false;
+						tp_select_host_bss(ctx, NULL, NULL, &want_bs);
+						bool bands_only = (!want_bs && bs_ok);
+						peer->tp_wlan_sync_tries++;
+						peer->tp_wlan_sync_mono = now_mono;
+						(void)tp_send_wireless_config_peer(ctx, peer, false, bands_only);
+						emit_diag_event(ctx, now_mono, src_mac, rx_ifname,
+								"tp_wlan_resync",
+								bands_only ? "TP-Link band SSID drift; pushing 2G+5G" :
+									     "TP-Link wireless drift; pushing wlan_bs+2G+5G");
+					} else {
+						peer->tp_wlan_sync_tries = 0;
+					}
+				}
+			}
+		} else if (strcmp(rid, "wlan_set") == 0 || strcmp(rid, "wlan_set_2") == 0 ||
+			   strcmp(rid, "wlan_set_c") == 0) {
+			if (memmem(js, jlen, "\"error_code\":0", 14)) {
+				peer->tp_wlan_json[0] = '\0';
+				emit_diag_event(ctx, now_mono, src_mac, rx_ifname,
+						"tp_wlan_set_ok", "TP-Link wireless config updated via TPDS 0x6A");
+				tp_send_wlan_get(ctx, rx_ifindex, peer);
+			} else if (strcmp(rid, "wlan_set") == 0) {
+				emit_diag_event(ctx, now_mono, src_mac, rx_ifname,
+						"tp_wlan_set_fb", "TP-Link wlan_set rejected; retrying WPA/WPA2 compat");
+				(void)tp_send_wireless_config_peer(ctx, peer, true, false);
+			} else {
+				emit_diag_event(ctx, now_mono, src_mac, rx_ifname,
+						"tp_wlan_set_err", "TP-Link wireless config set rejected");
+			}
 		} else if (strncmp(rid, "pwr_", 4) == 0 && strlen(rid) == 8 &&
 			   (rid[4] == '2' || rid[4] == '5') && rid[5] == 'g' && rid[6] == '_' &&
 			   rid[7] >= '0' && rid[7] <= '2') {
 			const char *bname = (rid[4] == '2') ? "wlan_host_2g" : "wlan_host_5g";
 			if (memmem(js, jlen, "\"error_code\":0", 14)) {
-				tp_send_passthrough_ds(ctx, rx_ifindex, src_mac, "wlan_get",
-					"{\"method\":\"get\",\"wireless\":{\"name\":[\"wlan_host_2g\",\"wlan_host_5g\"]}}");
+				tp_send_wlan_get(ctx, rx_ifindex, peer);
 			} else {
 				const char *lv_str = (rid[7] == '0') ? "high" :
 						     ((rid[7] == '1') ? "middle" : "low");
@@ -4650,8 +5042,7 @@ static void tp_handle_vendor_sub(struct i1905_ctx *ctx, struct i1905_peer *peer,
 			}
 		} else if (strcmp(rid, "pwr_s") == 0) {
 			if (memmem(js, jlen, "\"error_code\":0", 14)) {
-				tp_send_passthrough_ds(ctx, rx_ifindex, src_mac, "wlan_get",
-					"{\"method\":\"get\",\"wireless\":{\"name\":[\"wlan_host_2g\",\"wlan_host_5g\"]}}");
+				tp_send_wlan_get(ctx, rx_ifindex, peer);
 			} else {
 				emit_diag_event(ctx, now_mono, src_mac, rx_ifname,
 						"tp_txpower_err", "TP-Link wireless power set rejected");
@@ -6281,8 +6672,7 @@ void i1905_periodic_tick(struct i1905_ctx *ctx, int64_t now_mono)
 						"{\"method\":\"get\",\"port_manage\":{\"table\":\"dev_info\"}}");
 					break;
 				case 3U:
-					tp_send_passthrough_ds(ctx, out_if, p->src_mac, "wlan_get",
-						"{\"method\":\"get\",\"wireless\":{\"name\":[\"wlan_host_2g\",\"wlan_host_5g\"]}}");
+					tp_send_wlan_get(ctx, out_if, p);
 					break;
 				default:
 					tp_send_passthrough_ds(ctx, out_if, p->src_mac, "hosts_get",

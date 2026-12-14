@@ -238,8 +238,11 @@ struct i1905_peer {
 	bool tp_uplink_confirmed;
 	bool tp_ageout_done;
 	bool tp_sta_no_guest;
+	bool tp_wlan_no_bs;
+	bool tp_pmk_alt;
 	uint8_t tp_led_caps;	/* bit0=mesh_led_enable, bit1=sys_led_enable */
 	uint8_t tp_poll_step;
+	uint8_t tp_wlan_sync_tries;
 	uint8_t tp_anonce[32];
 	uint8_t tp_snonce[32];
 	uint8_t tp_ptk[20];
@@ -247,6 +250,7 @@ struct i1905_peer {
 	int64_t tp_topo_sync_mono;
 	int64_t tp_ageout_until_mono;
 	int64_t tp_last_ds_mono;
+	int64_t tp_wlan_sync_mono;
 	char tp_dev_json[1536];
 	char tp_led_json[384];
 	char tp_port_json[2560];
@@ -331,6 +335,7 @@ struct i1905_ctx {
 	bool wps_gate_1905;
 	bool ieee80211k;
 	bool ieee80211v;
+	bool smart_connect;
 	bool band_steer;
 	bool roam_force;
 	bool wifi5_compat;
@@ -376,6 +381,7 @@ struct i1905_ctx {
 	struct wsc_registrar_sess wsc_sess[I1905_WSC_MAX_SESSIONS];
 
 	/* TP-Link EasyMesh CAP CCM session keys (00:0A:EB sub 0x56/0x58/0x59) */
+	char tp_token_ssid[33];
 	bool tp_keys_ready;
 	bool tp_pmk_valid;
 	uint8_t tp_pmk_token[32];
@@ -458,6 +464,7 @@ int i1905_send_zte_mlo_sync(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6], 
 int i1905_send_tplink_led(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6], bool on);
 int i1905_send_tplink_txpower(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6],
 			      uint8_t band, uint8_t level);
+int i1905_send_tplink_wireless_config(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6]);
 int i1905_send_tplink_reboot(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6]);
 int i1905_forget_peer(struct i1905_ctx *ctx, const uint8_t al_mac[6]);
 

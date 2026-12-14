@@ -1273,6 +1273,8 @@ enum {
 	CFG_ROAM_5G,
 	CFG_IEEE80211K,
 	CFG_IEEE80211V,
+	CFG_SMART_CONNECT,
+	CFG_TP_TOKEN_SSID,
 	CFG_BAND_STEER,
 	CFG_ROAM_FORCE,
 	CFG_WIFI5_COMPAT,
@@ -1310,6 +1312,8 @@ static const struct blobmsg_policy cfg_pol[__CFG_MAX] = {
 	[CFG_ROAM_5G]        = { .name = "roam_rssi_5g",          .type = BLOBMSG_TYPE_INT32 },
 	[CFG_IEEE80211K]     = { .name = "ieee80211k",            .type = BLOBMSG_TYPE_BOOL },
 	[CFG_IEEE80211V]     = { .name = "ieee80211v",            .type = BLOBMSG_TYPE_BOOL },
+	[CFG_SMART_CONNECT]  = { .name = "smart_connect",         .type = BLOBMSG_TYPE_BOOL },
+	[CFG_TP_TOKEN_SSID]  = { .name = "tp_token_ssid",         .type = BLOBMSG_TYPE_STRING },
 	[CFG_BAND_STEER]     = { .name = "band_steer",            .type = BLOBMSG_TYPE_BOOL },
 	[CFG_ROAM_FORCE]     = { .name = "roam_force",            .type = BLOBMSG_TYPE_BOOL },
 	[CFG_WIFI5_COMPAT]   = { .name = "wifi5_compat",          .type = BLOBMSG_TYPE_BOOL },
@@ -1418,6 +1422,22 @@ static int net_configure(struct ubus_context *ctx, struct ubus_object *obj,
 		g_i1905.ieee80211k = blobmsg_get_bool(tb[CFG_IEEE80211K]);
 	if (tb[CFG_IEEE80211V])
 		g_i1905.ieee80211v = blobmsg_get_bool(tb[CFG_IEEE80211V]);
+	if (tb[CFG_SMART_CONNECT]) {
+		bool sc = blobmsg_get_bool(tb[CFG_SMART_CONNECT]);
+		if (g_i1905.smart_connect != sc) {
+			g_i1905.smart_connect = sc;
+			for (unsigned int pi = 0; pi < I1905_MAX_PEERS; pi++) {
+				g_i1905.peers[pi].tp_wlan_sync_tries = 0;
+				g_i1905.peers[pi].tp_wlan_sync_mono = 0;
+			}
+		}
+	}
+	if (tb[CFG_TP_TOKEN_SSID]) {
+		const char *ts = blobmsg_get_string(tb[CFG_TP_TOKEN_SSID]);
+		if (ts)
+			snprintf(g_i1905.tp_token_ssid, sizeof(g_i1905.tp_token_ssid),
+				 "%.*s", (int)(sizeof(g_i1905.tp_token_ssid) - 1U), ts);
+	}
 	if (tb[CFG_BAND_STEER])
 		g_i1905.band_steer = blobmsg_get_bool(tb[CFG_BAND_STEER]);
 	if (tb[CFG_ROAM_FORCE])
@@ -1478,6 +1498,10 @@ static int net_configure(struct ubus_context *ctx, struct ubus_object *obj,
 			}
 		}
 		g_i1905.bss_count = cnt;
+		for (unsigned int pi = 0; pi < I1905_MAX_PEERS; pi++) {
+			g_i1905.peers[pi].tp_wlan_sync_tries = 0;
+			g_i1905.peers[pi].tp_wlan_sync_mono = 0;
+		}
 	}
 
 	if (tb[CFG_REBIND] && blobmsg_get_bool(tb[CFG_REBIND]))
@@ -1632,6 +1656,8 @@ static int net_i1905_action(struct ubus_context *ctx, struct ubus_object *obj,
 			uint8_t band = tb[IACT_BAND] ? (uint8_t)blobmsg_get_u32(tb[IACT_BAND]) : 0U;
 			uint8_t lv = tb[IACT_TXP] ? (uint8_t)blobmsg_get_u32(tb[IACT_TXP]) : 0U;
 			rc = i1905_send_tplink_txpower(&g_i1905, dmac, band, lv);
+		} else if (strcmp(cmd, "tp_wifi_sync") == 0) {
+			rc = i1905_send_tplink_wireless_config(&g_i1905, dmac);
 		} else if (strcmp(cmd, "tp_reboot") == 0) {
 			rc = i1905_send_tplink_reboot(&g_i1905, dmac);
 		} else if (strcmp(cmd, "forget_peer") == 0) {

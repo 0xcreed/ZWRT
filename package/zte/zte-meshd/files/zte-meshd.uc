@@ -1114,6 +1114,8 @@ function sync_transport_config(extra) {
 		wps_gate_1905: !!state.cfg.wps_gate_1905,
 		ieee80211k: !!state.cfg.ieee80211k,
 		ieee80211v: !!state.cfg.ieee80211v,
+		smart_connect: !!state.cfg.smart_connect,
+		tp_token_ssid: state.cfg.tp_token_ssid || '',
 		band_steer: !!state.cfg.band_steer,
 		roam_force: !!state.cfg.roam_force,
 		wifi5_compat: !!state.cfg.wifi5_compat,
@@ -1162,6 +1164,11 @@ function persist_enrolled_peer(mac_raw, vendor, proto, model) {
 		uci.set('zte_mesh', sec, 'cfg_hash', cur_hash);
 		if (!uci.get('zte_mesh', sec, 'paired_at'))
 			uci.set('zte_mesh', sec, 'paired_at', '' + time());
+		if (p_str == 'tplink-easymesh' && !length(uci.get('zte_mesh', 'global', 'tp_token_ssid') || '') &&
+		    length(state.cfg.ssid || '') > 0) {
+			uci.set('zte_mesh', 'global', 'tp_token_ssid', state.cfg.ssid);
+			state.cfg.tp_token_ssid = state.cfg.ssid;
+		}
 		uci.commit('zte_mesh');
 	}
 
@@ -1267,6 +1274,7 @@ function load_config() {
 		encryption_5gh: g.encryption_5gh || g.encryption_5g || g.encryption || 'sae-mixed',
 		hidden: g.hidden == '1',
 		smart_connect: g.smart_connect != '0',
+		tp_token_ssid: g.tp_token_ssid || '',
 		essid_suffix: g.essid_suffix || '-5G',
 		mlo_enable: g.mlo_enable != '0',
 		wifi5_compat: g.wifi5_compat == '1',
@@ -1352,6 +1360,26 @@ function load_config() {
 
 	if (state.role == 'agent' && length(state.cfg.controller_id) == 12 && !length(state.controller_id))
 		state.controller_id = state.cfg.controller_id;
+
+	/* Lock TP-Link pairing token seed once any EasyMesh TP-Link node is enrolled so 2.4G SSID renames preserve 0x53..0x57 PMK */
+	if ((state.role == 'controller' || state.role == 'master') &&
+	    !length(state.cfg.tp_token_ssid) && length(state.cfg.ssid || '') > 0) {
+		let has_tp_enr = false;
+		for (let _nid, _e in (state.cfg.enrolled || {})) {
+			if (_e?.proto == 'tplink-easymesh' || _e?.vendor == 'TP-Link') {
+				has_tp_enr = true;
+				break;
+			}
+		}
+		if (has_tp_enr) {
+			state.cfg.tp_token_ssid = state.cfg.ssid;
+			const u2 = cursor();
+			if (u2.load('zte_mesh')) {
+				u2.set('zte_mesh', 'global', 'tp_token_ssid', state.cfg.ssid);
+				u2.commit('zte_mesh');
+			}
+		}
+	}
 
 	evaluate_schedules();
 	sync_transport_config();
