@@ -5886,7 +5886,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			continue;
  		if (!is_vlan_dev(sl)) {
  			u8 wifi_vp = 0;
-@@ -2204,7 +2243,8 @@
+@@ -2203,7 +2242,8 @@
  				uc_info = pinfo;
  				continue;
  			}
@@ -5896,7 +5896,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				continue;
  			if (!is_vlan_dev(sl) && netif_running(sl) &&
  			    !zx279133_multi_dev_hw_port(eth, sl, &hw_port,
-@@ -2457,7 +2497,8 @@
+@@ -2456,7 +2496,8 @@
  
  		if (netdev_master_upper_dev_get_rcu(sl) != br ||
  		    !netif_running(sl) ||
@@ -5906,7 +5906,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			continue;
  		if (pon_ndev &&
  		    (sl == pon_ndev ||
-@@ -2524,7 +2565,8 @@
+@@ -2523,7 +2564,8 @@
  			     (is_vlan_dev(sl) &&
  			      vlan_dev_real_dev(sl) == pon_ndev)))
  				continue;
@@ -5916,7 +5916,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				continue;
  
  			flags = vinfo.flags &
-@@ -2699,7 +2741,7 @@
+@@ -2698,7 +2740,7 @@
  	}
  
  	/*
@@ -5925,7 +5925,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	 * (has_pon = false, >= 2 wired LAN ports), including br-lan when PON is
  	 * unplugged/unregistered (Issue #59) or on pure Ethernet setups.
  	 */
-@@ -3084,7 +3126,7 @@
+@@ -3083,7 +3125,7 @@
  
  /*
   * Must be called under rcu_read_lock(). Returns true when (br_dev, br_vid)
@@ -5934,7 +5934,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
   * or software-bridged optical domain) with zero L3 host router termination on
   * that bridge/VLAN, so FDB learn/ageing events on it never invalidate
   * unrelated L3 flowtable entries.
-@@ -3961,6 +4003,7 @@
+@@ -3960,6 +4002,7 @@
  {
  	struct zx279133_eth *eth;
  	struct zx279133_tun_ctx *ctx;
@@ -5942,7 +5942,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	unsigned int g, start;
  	u64 xmit_pkts = 0, xmit_bytes = 0, csum_valid = 0;
  	u64 route_hits = 0, bypass_hits = 0, ring_drops = 0, fallbacks = 0;
-@@ -3994,12 +4037,16 @@
+@@ -3993,12 +4036,16 @@
  			kfree(kcmd);
  			return -ENODEV;
  		}
@@ -5960,7 +5960,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			return ret;
  		}
  	} else if (req->op == ZTE_NPU_TUN_OP_GET) {
-@@ -4059,6 +4106,10 @@
+@@ -4058,6 +4105,10 @@
  	rcu_read_unlock();
  	mutex_unlock(&eth->datapath_lock);
  	mutex_unlock(&np->access);
@@ -5971,7 +5971,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	return 0;
  }
  EXPORT_SYMBOL_GPL(zte_nppt_tun_op);
-@@ -4483,7 +4534,7 @@
+@@ -4482,7 +4533,7 @@
  
  /*
   * OEM MAC policers use independent source/destination binding ranges
@@ -5980,7 +5980,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
   * gated solely on SDT 1 BIT(26) (mac_global), independent of global SQM.
   */
  int zte_nppt_meter_mac_get(struct zte_nppt *np,
-@@ -4656,3 +4707,38 @@
+@@ -4655,3 +4706,38 @@
  	return np && np->eth ? atomic64_read(&np->eth->rx_sqm_port_hints) : 0ULL;
  }
  EXPORT_SYMBOL_GPL(zte_nppt_seddr_port_hits);
