@@ -1111,6 +1111,9 @@ function sync_transport_config(extra) {
 		mesh_v2: !!state.cfg.mesh_v2,
 		mlo_enable: !!state.cfg.mlo_enable,
 		wps_gate_1905: !!state.cfg.wps_gate_1905,
+		ieee80211k: !!state.cfg.ieee80211k,
+		ieee80211v: !!state.cfg.ieee80211v,
+		band_steer: !!state.cfg.band_steer,
 		roam_force: !!state.cfg.roam_force,
 		wifi5_compat: !!state.cfg.wifi5_compat,
 		local_led_on: !!state.panel_led_enabled,
@@ -2185,6 +2188,84 @@ function probe_local_eth_ports() {
 	return ports;
 }
 
+function read_bridge_fdb_info() {
+	const port_by_no = {};
+	const port_speed = {};
+	const mac_to_port = {};
+	const port_to_macs = {};
+
+	for (let pdir in (glob('/sys/class/net/br-lan/brif/*') || [])) {
+		const ifn = basename(pdir);
+		const pno_s = trim(readfile(`${pdir}/port_no`) || '');
+		const pno = length(pno_s) ? (hex(pno_s) || 0) : 0;
+		const spd_s = trim(readfile(`/sys/class/net/${ifn}/speed`) || '');
+		const spd = (length(spd_s) && +spd_s > 0) ? +spd_s : 0;
+		const oper = trim(readfile(`/sys/class/net/${ifn}/operstate`) || '');
+		port_speed[ifn] = { speed: spd, up: (oper == 'up') };
+		if (pno > 0)
+			port_by_no[pno] = ifn;
+		port_to_macs[ifn] = [];
+	}
+
+	const fdb = readfile('/sys/class/net/br-lan/brforward');
+	if (type(fdb) == 'string' && length(fdb) >= 16) {
+		for (let i = 0; i + 16 <= length(fdb); i += 16) {
+			const is_local = ord(fdb, i + 7);
+			if (is_local)
+				continue;
+			const pno = ord(fdb, i + 6) | (ord(fdb, i + 12) << 8);
+			const ifn = port_by_no[pno];
+			if (!ifn)
+				continue;
+			const age = ord(fdb, i + 8) | (ord(fdb, i + 9) << 8) |
+				    (ord(fdb, i + 10) << 16) | (ord(fdb, i + 11) << 24);
+			if (age > 3000)
+				continue;
+			const mac = sprintf('%02x:%02x:%02x:%02x:%02x:%02x',
+				ord(fdb, i), ord(fdb, i + 1), ord(fdb, i + 2),
+				ord(fdb, i + 3), ord(fdb, i + 4), ord(fdb, i + 5));
+			mac_to_port[mac] = ifn;
+			push(port_to_macs[ifn], mac);
+		}
+	}
+	return {
+		port_speed: port_speed,
+		mac_to_port: mac_to_port,
+		port_to_macs: port_to_macs
+	};
+}
+
+/*
+ * Match sibling BSSID / LAN / WAN / 4-addr STA MACs derived from the same router chassis:
+ * - Standard sequential BSSIDs (`pa[2..4] == pb[2..4]`, `d5 <= 7`)
+ * - Realtek / TP-Link `TL-7DR6430` multi-VAP derivation (`A8:57:4E:FD:93:5E` ->
+ *   `AA:57:4E:1D:93:5E`, `AA:57:4E:7D:93:5F..64`, `AE:57:4E:FD:93:5E`, S2-PRE-09)
+ */
+function is_same_device_mac(a, b) {
+	if (!a || !b) return false;
+	const la = lc('' + a), lb = lc('' + b);
+	if (la == lb) return true;
+	const pa = split(la, ':'), pb = split(lb, ':');
+	if (length(pa) != 6 || length(pb) != 6) return false;
+
+	const a0 = hex(pa[0]) ?? 0, b0 = hex(pb[0]) ?? 0;
+	const a1 = hex(pa[1]) ?? 0, b1 = hex(pb[1]) ?? 0;
+	const a3 = hex(pa[3]) ?? 0, b3 = hex(pb[3]) ?? 0;
+	const a5 = hex(pa[5]) ?? 0, b5 = hex(pb[5]) ?? 0;
+	const d1 = (a1 > b1) ? (a1 - b1) : (b1 - a1);
+	const d5 = (a5 > b5) ? (a5 - b5) : (b5 - a5);
+
+	if (pa[2] == pb[2] && pa[3] == pb[3] && pa[4] == pb[4]) {
+		if ((a0 & 0xFC) == (b0 & 0xFC) && d1 <= 2 && d5 <= 7)
+			return true;
+	}
+	if ((a0 & 0xF0) == (b0 & 0xF0) && pa[1] == pb[1] && pa[2] == pb[2] &&
+	    (a3 & 0x0F) == (b3 & 0x0F) && pa[4] == pb[4] && d5 <= 15) {
+		return true;
+	}
+	return false;
+}
+
 /* Collect wired clients strictly on non-uplink LAN ports of a ZWRT Agent (DEF-06) */
 function collect_local_wired_clients() {
 	if (state.role != 'agent')
@@ -2586,10 +2667,12 @@ function sync_i1905_child_overrides(force) {
 			continue;
 
 		const ov = state.cfg.overrides[nid] || {};
-		const sig = sprintf('%s|%s|%s|%s|%d|%d|%d|%d|%d|%s|%J',
+		const sig = sprintf('%s|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%d|%s|%J',
 			ov.band_2g_channel || '', ov.band_2g_txpower || '',
 			ov.band_5g_channel || '', ov.band_5g_txpower || '',
 			state.cfg.mlo_enable ? 1 : 0,
+			state.cfg.ieee80211k ? 1 : 0, state.cfg.ieee80211v ? 1 : 0,
+			state.cfg.band_steer ? 1 : 0,
 			+(state.cfg.roam_rssi_2g || -78), +(state.cfg.roam_rssi_5g || -74),
 			state.cfg.roam_force ? 1 : 0, state.cfg.mesh_v2 ? 1 : 0,
 			state.cfg.acl_mode || 'disabled',
@@ -2721,84 +2804,6 @@ function read_lan_host_meta(ctrl_ip) {
 		hosts[mac].arp_alive = true;
 	}
 	return hosts;
-}
-
-function read_bridge_fdb_info() {
-	const port_by_no = {};
-	const port_speed = {};
-	const mac_to_port = {};
-	const port_to_macs = {};
-
-	for (let pdir in (glob('/sys/class/net/br-lan/brif/*') || [])) {
-		const ifn = basename(pdir);
-		const pno_s = trim(readfile(`${pdir}/port_no`) || '');
-		const pno = length(pno_s) ? (hex(pno_s) || 0) : 0;
-		const spd_s = trim(readfile(`/sys/class/net/${ifn}/speed`) || '');
-		const spd = (length(spd_s) && +spd_s > 0) ? +spd_s : 0;
-		const oper = trim(readfile(`/sys/class/net/${ifn}/operstate`) || '');
-		port_speed[ifn] = { speed: spd, up: (oper == 'up') };
-		if (pno > 0)
-			port_by_no[pno] = ifn;
-		port_to_macs[ifn] = [];
-	}
-
-	const fdb = readfile('/sys/class/net/br-lan/brforward');
-	if (type(fdb) == 'string' && length(fdb) >= 16) {
-		for (let i = 0; i + 16 <= length(fdb); i += 16) {
-			const is_local = ord(fdb, i + 7);
-			if (is_local)
-				continue;
-			const pno = ord(fdb, i + 6) | (ord(fdb, i + 12) << 8);
-			const ifn = port_by_no[pno];
-			if (!ifn)
-				continue;
-			const age = ord(fdb, i + 8) | (ord(fdb, i + 9) << 8) |
-				    (ord(fdb, i + 10) << 16) | (ord(fdb, i + 11) << 24);
-			if (age > 3000)
-				continue;
-			const mac = sprintf('%02x:%02x:%02x:%02x:%02x:%02x',
-				ord(fdb, i), ord(fdb, i + 1), ord(fdb, i + 2),
-				ord(fdb, i + 3), ord(fdb, i + 4), ord(fdb, i + 5));
-			mac_to_port[mac] = ifn;
-			push(port_to_macs[ifn], mac);
-		}
-	}
-	return {
-		port_speed: port_speed,
-		mac_to_port: mac_to_port,
-		port_to_macs: port_to_macs
-	};
-}
-
-/*
- * Match sibling BSSID / LAN / WAN / 4-addr STA MACs derived from the same router chassis:
- * - Standard sequential BSSIDs (`pa[2..4] == pb[2..4]`, `d5 <= 7`)
- * - Realtek / TP-Link `TL-7DR6430` multi-VAP derivation (`A8:57:4E:FD:93:5E` ->
- *   `AA:57:4E:1D:93:5E`, `AA:57:4E:7D:93:5F..64`, `AE:57:4E:FD:93:5E`, S2-PRE-09)
- */
-function is_same_device_mac(a, b) {
-	if (!a || !b) return false;
-	const la = lc('' + a), lb = lc('' + b);
-	if (la == lb) return true;
-	const pa = split(la, ':'), pb = split(lb, ':');
-	if (length(pa) != 6 || length(pb) != 6) return false;
-
-	const a0 = hex(pa[0]) ?? 0, b0 = hex(pb[0]) ?? 0;
-	const a1 = hex(pa[1]) ?? 0, b1 = hex(pb[1]) ?? 0;
-	const a3 = hex(pa[3]) ?? 0, b3 = hex(pb[3]) ?? 0;
-	const a5 = hex(pa[5]) ?? 0, b5 = hex(pb[5]) ?? 0;
-	const d1 = (a1 > b1) ? (a1 - b1) : (b1 - a1);
-	const d5 = (a5 > b5) ? (a5 - b5) : (b5 - a5);
-
-	if (pa[2] == pb[2] && pa[3] == pb[3] && pa[4] == pb[4]) {
-		if ((a0 & 0xFC) == (b0 & 0xFC) && d1 <= 2 && d5 <= 7)
-			return true;
-	}
-	if ((a0 & 0xF0) == (b0 & 0xF0) && pa[1] == pb[1] && pa[2] == pb[2] &&
-	    (a3 & 0x0F) == (b3 & 0x0F) && pa[4] == pb[4] && d5 <= 15) {
-		return true;
-	}
-	return false;
 }
 
 /*
@@ -3319,6 +3324,56 @@ function resolve_acyclic_parents(nodes, root_id) {
 	}
 }
 
+/* ---------------- Air Survey & 4-Brand Concurrent Pairing Orchestration ---------------- */
+
+function trigger_air_survey() {
+	if (!access('/usr/libexec/zte-mesh/zte-mesh-survey.uc') || !access('/usr/bin/ucode'))
+		return false;
+	state.last_survey_mono = mono_time();
+	system('/usr/bin/ucode /usr/libexec/zte-mesh/zte-mesh-survey.uc --run >/dev/null 2>&1 &');
+	return true;
+}
+
+function consume_air_survey() {
+	if (!access(SURVEY_JSON_PATH))
+		return [];
+	let parsed = null;
+	try { parsed = json(readfile(SURVEY_JSON_PATH) || '{}'); } catch (e) { parsed = null; }
+	if (type(parsed) != 'object' || type(parsed.candidates) != 'array')
+		return [];
+	if (type(parsed.bsss) == 'array')
+		state.survey_bsss = parsed.bsss;
+
+	if (+(parsed.ts_mono || 0) != state.last_survey_seen_ts) {
+		state.last_survey_seen_ts = +(parsed.ts_mono || 0);
+		for (let c in parsed.candidates) {
+			if (c.candidate_type == 'tplink_easymesh') {
+				record_pair_progress(1, 'TP-Link', c.bssid, 'tp_air_wps',
+					sprintf('发现 TP-Link 易展无线 WPS 信标 (%s, %ddBm)', c.ssid || c.bssid, +(c.signal || -65)));
+			} else if (c.candidate_type == 'zte_easymesh' || c.candidate_type == 'easymesh_std') {
+				record_pair_progress(1, c.vendor || 'EasyMesh', c.bssid, 'map_air_wps',
+					sprintf('发现 %s EasyMesh 信标 (%s, %ddBm)', c.vendor || '标准', c.ssid || c.bssid, +(c.signal || -65)));
+			}
+		}
+	}
+
+	const sanitized = [];
+	for (let c in parsed.candidates) {
+		push(sanitized, {
+			bssid: c.bssid || '',
+			ssid: c.ssid || '',
+			band: c.band || '5g',
+			channel: +(c.channel || 0),
+			freq: +(c.freq || 0),
+			signal: +(c.signal || -75),
+			vendor: c.vendor || 'Unknown',
+			candidate_type: c.candidate_type || '',
+			wps_pbc: !!c.wps_pbc
+		});
+	}
+	return sanitized;
+}
+
 function assemble_topology_snapshot() {
 	const nodes = [ build_self_report() ];
 	const seen_ids = {};
@@ -3645,20 +3700,40 @@ function assemble_topology_snapshot() {
 					if (is_online)
 						state.client_owner[cm] = { node_id: nid, ifname: ps.port || '1905', ts: now };
 
-					/* Gentle 1905 Multi-AP Steering (0x8014, S2-PRE-15) */
+					/* Gentle 1905 Multi-AP Steering (0x8014, S2-PRE-15): supports wired-AC multi-node & dual-band fallback */
 					if (is_online && !ext_roamer && state.cfg.ieee80211v && state.cfg.band_steer &&
 					    sig_val != null && sig_val < (state.cfg.roam_rssi_5g - 4) &&
-					    is_valid_mac_colon(root_steer_bssid) &&
 					    (now - (state.btm_cooldown[cm] || -90)) >= 45) {
-						state.btm_cooldown[cm] = now;
-						bus_call('zte.mesh.net', 'i1905_action', {
-							cmd: 'steer',
-							dst_mac: p.al_mac,
-							cur_bssid: (bssid_s != '00:00:00:00:00:00') ? bssid_s : '',
-							sta_mac: cm,
-							target_bssid: root_steer_bssid,
-							channel: +(state.cfg.backhaul_channel || 36)
-						});
+						let tgt_bssid = is_valid_mac_colon(root_steer_bssid) ? root_steer_bssid : '';
+						let tgt_ch = +(state.cfg.backhaul_channel || 36);
+						if (!length(tgt_bssid) && band_lbl == '5G' && type(p.bss_detail) == 'array') {
+							for (let bd in p.bss_detail) {
+								const bdm = lc('' + (bd.bssid || ''));
+								if (bd.band == 0 && length(bdm) && bdm != bssid_s &&
+								    (!length(ssid_s) || bd.ssid == ssid_s)) {
+									tgt_bssid = bdm;
+									tgt_ch = 1;
+									for (let pr_s in (p.radios || [])) {
+										if (pr_s.band == 0 && +(pr_s.channel || 0) > 0) {
+											tgt_ch = +pr_s.channel;
+											break;
+										}
+									}
+									break;
+								}
+							}
+						}
+						if (length(tgt_bssid) && tgt_bssid != bssid_s) {
+							state.btm_cooldown[cm] = now;
+							bus_call('zte.mesh.net', 'i1905_action', {
+								cmd: 'steer',
+								dst_mac: p.al_mac,
+								cur_bssid: (bssid_s != '00:00:00:00:00:00') ? bssid_s : '',
+								sta_mac: cm,
+								target_bssid: tgt_bssid,
+								channel: tgt_ch
+							});
+						}
 					}
 
 					push(clis, {
@@ -4252,56 +4327,6 @@ function assemble_topology_snapshot() {
 	};
 }
 
-/* ---------------- Air Survey & 4-Brand Concurrent Pairing Orchestration ---------------- */
-
-function trigger_air_survey() {
-	if (!access('/usr/libexec/zte-mesh/zte-mesh-survey.uc') || !access('/usr/bin/ucode'))
-		return false;
-	state.last_survey_mono = mono_time();
-	system('/usr/bin/ucode /usr/libexec/zte-mesh/zte-mesh-survey.uc --run >/dev/null 2>&1 &');
-	return true;
-}
-
-function consume_air_survey() {
-	if (!access(SURVEY_JSON_PATH))
-		return [];
-	let parsed = null;
-	try { parsed = json(readfile(SURVEY_JSON_PATH) || '{}'); } catch (e) { parsed = null; }
-	if (type(parsed) != 'object' || type(parsed.candidates) != 'array')
-		return [];
-	if (type(parsed.bsss) == 'array')
-		state.survey_bsss = parsed.bsss;
-
-	if (+(parsed.ts_mono || 0) != state.last_survey_seen_ts) {
-		state.last_survey_seen_ts = +(parsed.ts_mono || 0);
-		for (let c in parsed.candidates) {
-			if (c.candidate_type == 'tplink_easymesh') {
-				record_pair_progress(1, 'TP-Link', c.bssid, 'tp_air_wps',
-					sprintf('发现 TP-Link 易展无线 WPS 信标 (%s, %ddBm)', c.ssid || c.bssid, +(c.signal || -65)));
-			} else if (c.candidate_type == 'zte_easymesh' || c.candidate_type == 'easymesh_std') {
-				record_pair_progress(1, c.vendor || 'EasyMesh', c.bssid, 'map_air_wps',
-					sprintf('发现 %s EasyMesh 信标 (%s, %ddBm)', c.vendor || '标准', c.ssid || c.bssid, +(c.signal || -65)));
-			}
-		}
-	}
-
-	const sanitized = [];
-	for (let c in parsed.candidates) {
-		push(sanitized, {
-			bssid: c.bssid || '',
-			ssid: c.ssid || '',
-			band: c.band || '5g',
-			channel: +(c.channel || 0),
-			freq: +(c.freq || 0),
-			signal: +(c.signal || -75),
-			vendor: c.vendor || 'Unknown',
-			candidate_type: c.candidate_type || '',
-			wps_pbc: !!c.wps_pbc
-		});
-	}
-	return sanitized;
-}
-
 function close_controller_pair_channels() {
 	for (let name in bus_list()) {
 		if (name == 'hostapd.zmesh_bh_ap' || index(name, 'hostapd.zmesh_ap_') == 0)
@@ -4604,6 +4629,10 @@ const ubus_methods = {
 				tp_dec_fail: +(dump.tp_dec_fail || 0),
 				btm_report_ok: +(dump.btm_report_ok || 0),
 				btm_report_reject: +(dump.btm_report_reject || 0),
+				policy_tx: +(dump.policy_tx || 0),
+				policy_ack: +(dump.policy_ack || 0),
+				steer_tx: +(dump.steer_tx || 0),
+				steer_ack: +(dump.steer_ack || 0),
 				entries: (type(dump.entries) == 'array') ? dump.entries : [],
 				air_candidates: air,
 				pair_progress: state.pair_progress

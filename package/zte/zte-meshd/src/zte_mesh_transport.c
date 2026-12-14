@@ -1271,6 +1271,9 @@ enum {
 	CFG_BEACON_INT,
 	CFG_ROAM_2G,
 	CFG_ROAM_5G,
+	CFG_IEEE80211K,
+	CFG_IEEE80211V,
+	CFG_BAND_STEER,
 	CFG_ROAM_FORCE,
 	CFG_WIFI5_COMPAT,
 	CFG_LOCAL_LED_ON,
@@ -1305,6 +1308,9 @@ static const struct blobmsg_policy cfg_pol[__CFG_MAX] = {
 	[CFG_BEACON_INT]     = { .name = "beacon_int",            .type = BLOBMSG_TYPE_INT32 },
 	[CFG_ROAM_2G]        = { .name = "roam_rssi_2g",          .type = BLOBMSG_TYPE_INT32 },
 	[CFG_ROAM_5G]        = { .name = "roam_rssi_5g",          .type = BLOBMSG_TYPE_INT32 },
+	[CFG_IEEE80211K]     = { .name = "ieee80211k",            .type = BLOBMSG_TYPE_BOOL },
+	[CFG_IEEE80211V]     = { .name = "ieee80211v",            .type = BLOBMSG_TYPE_BOOL },
+	[CFG_BAND_STEER]     = { .name = "band_steer",            .type = BLOBMSG_TYPE_BOOL },
 	[CFG_ROAM_FORCE]     = { .name = "roam_force",            .type = BLOBMSG_TYPE_BOOL },
 	[CFG_WIFI5_COMPAT]   = { .name = "wifi5_compat",          .type = BLOBMSG_TYPE_BOOL },
 	[CFG_LOCAL_LED_ON]   = { .name = "local_led_on",          .type = BLOBMSG_TYPE_BOOL },
@@ -1408,6 +1414,12 @@ static int net_configure(struct ubus_context *ctx, struct ubus_object *obj,
 		g_i1905.roam_rssi_2g = (int8_t)(int)blobmsg_get_u32(tb[CFG_ROAM_2G]);
 	if (tb[CFG_ROAM_5G])
 		g_i1905.roam_rssi_5g = (int8_t)(int)blobmsg_get_u32(tb[CFG_ROAM_5G]);
+	if (tb[CFG_IEEE80211K])
+		g_i1905.ieee80211k = blobmsg_get_bool(tb[CFG_IEEE80211K]);
+	if (tb[CFG_IEEE80211V])
+		g_i1905.ieee80211v = blobmsg_get_bool(tb[CFG_IEEE80211V]);
+	if (tb[CFG_BAND_STEER])
+		g_i1905.band_steer = blobmsg_get_bool(tb[CFG_BAND_STEER]);
 	if (tb[CFG_ROAM_FORCE])
 		g_i1905.roam_force = blobmsg_get_bool(tb[CFG_ROAM_FORCE]);
 	if (tb[CFG_WIFI5_COMPAT])
@@ -1907,6 +1919,10 @@ static int net_diag_dump(struct ubus_context *ctx, struct ubus_object *obj,
 	blobmsg_add_u32(&b, "tp_dec_fail", g_i1905.tp_dec_fail);
 	blobmsg_add_u32(&b, "btm_report_ok", g_i1905.btm_report_ok);
 	blobmsg_add_u32(&b, "btm_report_reject", g_i1905.btm_report_reject);
+	blobmsg_add_u32(&b, "policy_tx", g_i1905.policy_tx_cnt);
+	blobmsg_add_u32(&b, "policy_ack", g_i1905.policy_ack_cnt);
+	blobmsg_add_u32(&b, "steer_tx", g_i1905.steer_tx_cnt);
+	blobmsg_add_u32(&b, "steer_ack", g_i1905.steer_ack_cnt);
 	void *arr = blobmsg_open_array(&b, "entries");
 	for (unsigned int k = 0; k < DIAG_RING_SIZE; k++) {
 		unsigned int idx = (g_diag_idx + k) % DIAG_RING_SIZE;

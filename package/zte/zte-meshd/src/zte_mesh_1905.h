@@ -329,6 +329,9 @@ struct i1905_ctx {
 	bool mesh_v2;
 	bool mlo_enable;
 	bool wps_gate_1905;
+	bool ieee80211k;
+	bool ieee80211v;
+	bool band_steer;
 	bool roam_force;
 	bool wifi5_compat;
 	bool local_led_on;
@@ -354,6 +357,12 @@ struct i1905_ctx {
 	uint32_t tp_dec_fail;
 	uint32_t btm_report_ok;
 	uint32_t btm_report_reject;
+	uint32_t policy_tx_cnt;
+	uint32_t policy_ack_cnt;
+	uint32_t steer_tx_cnt;
+	uint32_t steer_ack_cnt;
+	uint16_t last_policy_mid;
+	uint16_t last_steer_mid;
 
 	/* Persistent enrolled 1905 Agent MAC whitelist (allowed buttonless 0x000A Renew) */
 	uint8_t enrolled_count;

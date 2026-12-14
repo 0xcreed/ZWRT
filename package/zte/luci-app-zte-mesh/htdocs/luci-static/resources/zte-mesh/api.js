@@ -402,6 +402,13 @@ function formatSpeedShort(mbps) {
 	return Math.round(v) + 'M';
 }
 
+function formatWifiSpeedShort(mbps) {
+	var v = Number(mbps || 0);
+	if (!isFinite(v) || v <= 0)
+		return '';
+	return Math.round(v) + 'M';
+}
+
 function truncStr(str, maxChars) {
 	var s = String(str || '');
 	if (s.length <= maxChars)
@@ -606,7 +613,9 @@ function renderMeshTopologySvg(nodes, onSelectNode) {
 					if (n.onu_rx_dbm !== null && n.onu_rx_dbm !== undefined && isFinite(Number(n.onu_rx_dbm)))
 						linkMeta += ' · ' + Number(n.onu_rx_dbm).toFixed(1) + 'dBm';
 				} else {
-					var spd = formatSpeedShort(n.link_tx_mbps || n.link_rx_mbps);
+					var spd = (n.backhaul_type === 'wired') ?
+						formatSpeedShort(n.link_tx_mbps || n.link_rx_mbps) :
+						formatWifiSpeedShort(n.link_tx_mbps || n.link_rx_mbps);
 					if (n.backhaul_type === 'wired') {
 						if (n.link_port_shared && !spd) {
 							linkMeta = n.backhaul_port ? ('经 ' + n.backhaul_port + ' 有线') : '有线回程';
@@ -655,7 +664,9 @@ function renderMeshTopologySvg(nodes, onSelectNode) {
 				'stroke-dasharray': (isWiredCli || isLanCli) ? null : '4,3'
 			}));
 			if (c.kind === 'client') {
-				var cliSpd = formatSpeedShort(c.client.tx_mbps || c.client.rx_mbps);
+				var cliSpd = isWiredCli ?
+					formatSpeedShort(c.client.port_speed_mbps || c.client.tx_mbps || c.client.rx_mbps) :
+					formatWifiSpeedShort(c.client.tx_mbps || c.client.rx_mbps);
 				var genTag = (c.client.wifi_gen >= 4 && c.client.wifi_gen <= 7) ? ('W' + c.client.wifi_gen) : '';
 				var bandTag = c.client.band ? (c.client.band + (genTag ? ('/' + genTag) : '')) : 'Wi-Fi';
 				var cliLbl = isWiredCli ?
@@ -1170,6 +1181,7 @@ return baseclass.extend({
 	ensureOUI: ensureOUI,
 	decorateOUI: decorateOUI,
 	formatSpeedShort: formatSpeedShort,
+	formatWifiSpeedShort: formatWifiSpeedShort,
 	getDashboard: callGetDashboard,
 	getConfig: callGetConfig,
 	getDiag: callGetDiag,

@@ -352,6 +352,9 @@ void i1905_init(struct i1905_ctx *ctx, const uint8_t al_mac[6],
 	snprintf(ctx->model, sizeof(ctx->model), "ZXHN G7615AV5");
 	snprintf(ctx->market_sign, sizeof(ctx->market_sign), "8000");
 	ctx->beacon_int_ms = 100;
+	ctx->ieee80211k = true;
+	ctx->ieee80211v = true;
+	ctx->band_steer = true;
 	ctx->roam_rssi_2g = -78;
 	ctx->roam_rssi_5g = -74;
 	ctx->mlo_enable = true;
@@ -3045,7 +3048,8 @@ int i1905_send_policy_config(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6])
 		for (uint8_t r = 0; r < k; r++) {
 			size_t so = 3U + (size_t)r * 9U;
 			memcpy(sp + so, peer->radios[r].ruid, 6U);
-			sp[so + 6U] = ctx->roam_force ? 0x02U : 0x01U; /* Agent-initiated RCPI/Mandate */
+			/* 0x00=Disallowed when 11v off; 0x01=Agent-initiated RCPI; 0x02=Mandate */
+			sp[so + 6U] = ctx->ieee80211v ? (ctx->roam_force ? 0x02U : 0x01U) : 0x00U;
 			sp[so + 7U] = 80U;
 			sp[so + 8U] = (peer->radios[r].band == 0U) ? rcpi2 : rcpi5;
 		}
@@ -3116,8 +3120,11 @@ int i1905_send_policy_config(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6])
 			return -ENOSPC;
 	}
 
+	uint16_t pmid = alloc_mid(ctx);
+	ctx->last_policy_mid = pmid;
+	ctx->policy_tx_cnt++;
 	return send_cmdu_peer_auto(ctx, peer, tx_if, tx_dst,
-				   CMDU_MULTIAP_POLICY_CFG_REQ, alloc_mid(ctx),
+				   CMDU_MULTIAP_POLICY_CFG_REQ, pmid,
 				   tlvs, sizeof(tlvs), off);
 }
 
@@ -3237,13 +3244,13 @@ int i1905_send_client_acl_ctrl(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6
 					     block ? 3600U : 0U);
 }
 
-/* CMDU 0x8014 Client Steering Request (TLV 0x01 + TLV 0x90 + TLV 0x9B) */
+/* CMDU 0x8014 Client Steering Request (WFA Multi-AP §17.1.25: TLV 0x9B only) */
 int i1905_send_client_steering_req(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6],
 				   const uint8_t cur_bssid[6], const uint8_t sta_mac[6],
 				   const uint8_t target_bssid[6],
 				   uint8_t target_opclass, uint8_t target_channel)
 {
-	uint8_t tlvs[160], cinfo[12], body[32];
+	uint8_t tlvs[160], body[32];
 	const struct i1905_peer *peer = NULL;
 	const uint8_t *tx_dst = dst_al_mac;
 	const uint8_t *src_bssid = (cur_bssid && !is_zero_mac(cur_bssid)) ? cur_bssid : NULL;
@@ -3280,13 +3287,11 @@ int i1905_send_client_steering_req(struct i1905_ctx *ctx, const uint8_t dst_al_m
 		target_opclass = (target_channel > 14U) ?
 				 (target_channel >= 149U ? 125U : 115U) : 81U;
 
-	memcpy(cinfo, src_bssid, 6U);
-	memcpy(cinfo + 6U, sta_mac, 6U);
-
 	memcpy(body, src_bssid, 6U);
-	body[6] = has_target ? 0xE0U : 0xC0U;
-	wr_be16(body + 7U, has_target ? 0U : 200U);
-	wr_be16(body + 9U, 100U);
+	/* WFA §17.2.29: bit7=Mandate, bit6=DisassocImminent (only if roam_force), bit5=Abridged */
+	body[6] = has_target ? (ctx->roam_force ? 0xE0U : 0xA0U) : (ctx->roam_force ? 0x40U : 0x00U);
+	wr_be16(body + 7U, has_target ? 0U : 60U);
+	wr_be16(body + 9U, ctx->roam_force ? 100U : 0U);
 	body[11] = 1U;
 	memcpy(body + 12U, sta_mac, 6U);
 	if (has_target) {
@@ -3298,13 +3303,14 @@ int i1905_send_client_steering_req(struct i1905_ctx *ctx, const uint8_t dst_al_m
 		body[18] = 0U;
 	}
 
-	if (!tlv_put(tlvs, sizeof(tlvs), &off, TLV_AL_MAC_ADDRESS, ctx->al_mac, 6U) ||
-	    !tlv_put(tlvs, sizeof(tlvs), &off, TLV_MAP_CLIENT_INFO, cinfo, 12U) ||
-	    !tlv_put(tlvs, sizeof(tlvs), &off, TLV_MAP_STEERING_REQUEST,
+	if (!tlv_put(tlvs, sizeof(tlvs), &off, TLV_MAP_STEERING_REQUEST,
 		     body, has_target ? 27U : 19U))
 		return -ENOSPC;
+	uint16_t smid = alloc_mid(ctx);
+	ctx->last_steer_mid = smid;
+	ctx->steer_tx_cnt++;
 	return send_cmdu_peer_auto(ctx, peer, tx_if, tx_dst,
-				   CMDU_CLIENT_STEERING_REQ, alloc_mid(ctx),
+				   CMDU_CLIENT_STEERING_REQ, smid,
 				   tlvs, sizeof(tlvs), off);
 }
 
@@ -3501,6 +3507,15 @@ int i1905_forget_peer(struct i1905_ctx *ctx, const uint8_t al_mac[6])
 static void send_1905_ack(struct i1905_ctx *ctx, int rx_ifindex,
 			  const uint8_t dst_mac[6], uint16_t rx_mid)
 {
+	uint8_t tlvs[96];
+	const struct i1905_peer *peer = find_peer_by_src_or_al(ctx, dst_mac);
+
+	if (peer && peer->is_tplink_ez && peer->tp_pw_ready) {
+		(void)send_cmdu_peer_auto(ctx, peer, rx_ifindex, dst_mac,
+					  CMDU_1905_ACK, rx_mid,
+					  tlvs, sizeof(tlvs), 0U);
+		return;
+	}
 	(void)send_cmdu_tlvs(ctx, rx_ifindex, dst_mac, CMDU_1905_ACK,
 			     rx_mid, false, NULL, 0);
 }
@@ -3719,19 +3734,26 @@ static void parse_sta_link_metrics_tlvs(struct i1905_peer *peer,
 
 				/*
 				 * Live capture on TP-Link TL-7DR6430 proves TLV 0x96 ul_raw carries
-				 * exact PHY Mbps (e.g. 2402/2162/1633), whereas dl_raw holds garbage
-				 * 16-bit values (0x03bc..0xeccf) and rcpi wraps erratically (0x08/0xfe).
-				 * Rely on TPDS hosts_info for TP-Link RSSI & suppress corrupted dl_raw.
+				 * exact negotiated PHY Mbps (e.g. 2402/2162/1729/1633), whereas dl_raw
+				 * holds a corrupted 16-bit value whose high byte wraps 0x00..0xFF
+				 * (leaking bogus values like 2242/3790) and rcpi wraps erratically.
+				 * Unconditionally discard TP-Link dl_raw/rcpi and report symmetrical
+				 * negotiated PHY Mbps (rx=ul_m, tx=ul_m).
 				 */
 				if (peer->is_tplink_ez) {
-					if (dl_raw > 4804U || (ul_m > 0U && dl_m > (uint16_t)(ul_m * 2U + 500U)))
-						dl_m = 0U;
+					dl_m = ul_m;
 					rssi_dbm = 0;
-				} else if (rcpi >= 1U && rcpi <= 220U) {
-					int rssi = ((int)rcpi / 2) - 110;
-					if (rssi < -105) rssi = -105;
-					if (rssi > -15)  rssi = -15;
-					rssi_dbm = (int8_t)rssi;
+				} else {
+					if (dl_m == 0U && ul_m > 0U)
+						dl_m = ul_m;
+					else if (ul_m == 0U && dl_m > 0U)
+						ul_m = dl_m;
+					if (rcpi >= 1U && rcpi <= 220U) {
+						int rssi = ((int)rcpi / 2) - 110;
+						if (rssi < -105) rssi = -105;
+						if (rssi > -15)  rssi = -15;
+						rssi_dbm = (int8_t)rssi;
+					}
 				}
 				peer_update_sta_metric(peer, sta_mac, rssi_dbm, ul_m, dl_m);
 				off += rec_len;
@@ -5400,6 +5422,11 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 			}
 		}
 		send_1905_ack(ctx, rx_ifindex, src_mac, mid);
+	} else if (mtype == CMDU_AP_METRICS_QUERY && ctx->enabled) {
+		uint8_t rtlvs[96];
+		(void)send_cmdu_peer_auto(ctx, peer, rx_ifindex, src_mac,
+					  CMDU_AP_METRICS_RESPONSE, mid,
+					  rtlvs, sizeof(rtlvs), 0U);
 	} else if (mtype == CMDU_AP_METRICS_RESPONSE ||
 		   mtype == CMDU_ASSOC_STA_LINK_METRICS_RSP) {
 		if (peer) {
@@ -5691,6 +5718,15 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 			}
 		}
 		send_1905_ack(ctx, rx_ifindex, src_mac, mid);
+	} else if (mtype == CMDU_1905_ACK) {
+		if (mid != 0U && mid == ctx->last_policy_mid)
+			ctx->policy_ack_cnt++;
+		if (mid != 0U && mid == ctx->last_steer_mid)
+			ctx->steer_ack_cnt++;
+		char abuf[80];
+		snprintf(abuf, sizeof(abuf), "RX 1905 ACK mid=0x%04x (policy_ack=%u steer_ack=%u)",
+			 (unsigned int)mid, ctx->policy_ack_cnt, ctx->steer_ack_cnt);
+		emit_diag_event(ctx, now_mono, src_mac, rx_ifname, "rx_1905_ack", abuf);
 	} else if (mtype == CMDU_CLIENT_STEERING_BTM_REPORT) {
 		size_t p = 0;
 		while (p + 3U <= tlvs_len) {
