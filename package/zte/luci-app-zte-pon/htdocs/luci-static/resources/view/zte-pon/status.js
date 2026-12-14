@@ -315,7 +315,8 @@ return view.extend({
 	refreshSeq: 0,
 	rootEl: null,
 
-	fetchAll: function() {
+	fetchAll: function(includeBindCtx) {
+		var wantBind = (includeBindCtx !== false);
 		return Promise.all([
 			api.execMgrJson('status-json').then(function(st) {
 				return { data: st || {}, error: null };
@@ -326,9 +327,9 @@ return view.extend({
 				};
 			}),
 			L.resolveDefault(callNetIfaces(), null),
-			api.fetchBindContext().catch(function() {
+			wantBind ? api.fetchBindContext().catch(function() {
 				return null;
-			})
+			}) : Promise.resolve(null)
 		]);
 	},
 
@@ -336,7 +337,7 @@ return view.extend({
 		var seq = ++this.refreshSeq;
 		api.ensureCss();
 		return Promise.all([
-			this.fetchAll(),
+			this.fetchAll(true),
 			uci.load('pon').catch(function() { return null; })
 		]).then(function(res) {
 			res.seq = seq;
@@ -396,19 +397,21 @@ return view.extend({
 		], 'cbi-modal', 'zpon-modal');
 	},
 
-	refreshView: function() {
+	refreshView: function(includeBindCtx) {
 		var self = this;
 		if (!this.rootEl || this.busy)
 			return Promise.resolve();
+		var wantBind = (includeBindCtx !== false);
 		var seq = ++this.refreshSeq;
-		return this.fetchAll().then(function(pair) {
+		return this.fetchAll(wantBind).then(function(pair) {
 			if (seq !== self.refreshSeq || !self.rootEl || self.busy)
 				return;
 			var stRes = pair[0] || { data: null, error: null };
 			self.loadError = stRes.error || null;
 			self.statusData = stRes.data || self.statusData || {};
 			self.wanIfaces = Array.isArray(pair[1]) ? pair[1] : (self.wanIfaces || []);
-			self.bindContext = pair[2] || self.bindContext || api.defaultBindContext();
+			if (wantBind)
+				self.bindContext = pair[2] || self.bindContext || api.defaultBindContext();
 			dom.content(self.rootEl, self.buildDashboard());
 		});
 	},
@@ -2961,7 +2964,7 @@ return view.extend({
 		poll.add(function() {
 			if (!self.autoPoll)
 				return Promise.resolve();
-			return self.refreshView();
+			return self.refreshView(false);
 		}, 5);
 
 		return this.rootEl;

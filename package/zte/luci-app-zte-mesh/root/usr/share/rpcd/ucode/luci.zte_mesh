@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 'use strict';
 
-import { access, open, readfile } from 'fs';
+import { access, open, readfile, stat } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 
 let _ubus = null;
 let _wpad_caps_cache = null;
-let _wpad_caps_ts = 0;
+let _wpad_caps_key = null;
 
 function bus() {
 	if (!_ubus)
@@ -95,10 +95,11 @@ function normalize_unicast_mac(mac) {
 }
 
 function probe_wpad_caps() {
-	const now = mono_time();
-	if (_wpad_caps_cache && (now - _wpad_caps_ts) >= 0 && (now - _wpad_caps_ts) < 60)
+	const st = stat('/usr/sbin/hostapd');
+	const key = st ? `${st.mtime}:${st.size}` : 'absent';
+	if (_wpad_caps_cache && _wpad_caps_key == key)
 		return _wpad_caps_cache;
-	if (!access('/usr/sbin/hostapd')) {
+	if (!st) {
 		_wpad_caps_cache = { present: false, mesh: false, sae: false, ft_11r: false };
 	} else {
 		_wpad_caps_cache = {
@@ -108,7 +109,7 @@ function probe_wpad_caps() {
 			ft_11r: system('/usr/sbin/hostapd -v11r >/dev/null 2>&1') == 0
 		};
 	}
-	_wpad_caps_ts = now;
+	_wpad_caps_key = key;
 	return _wpad_caps_cache;
 }
 
