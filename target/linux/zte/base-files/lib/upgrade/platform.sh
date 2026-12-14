@@ -670,19 +670,19 @@ zte_dual_ubi_check_bootloader() {
 	ub_dev="${ZTE_UBOOT_MTD_OVERRIDE:-/dev/mtd${ub_mtd}}"
 	[ -r "$ub_dev" ] || return 0
 
-	# Inspect only the active first 1 MiB of mtd0 (OEM Stage-2 @ ~0x77000 vs
-	# Syzygy U-Boot 2025.01-m6.16 @ 0x0..0xf2000) so residual OEM backup bytes
-	# at 0x280000 never cause false rejections, while RAM initramfs booted via
-	# stock ZTE U-Boot 2016.01 cannot overwrite stock partitions before Syzygy.
-	ub_ascii="$(dd if="$ub_dev" bs=65536 count=16 2>/dev/null | LC_ALL=C tr '\0' '\n' | LC_ALL=C tr -cd '\40-\176\12')"
+	# Inspect the active U-Boot region of mtd0 up to 0x280000 (stopping
+	# before u-boot-env @ 0x280000): OEM Stage-2 lives at ~0x0..0x1c0000
+	# while Syzygy U-Boot 2025.01 (M6.16-OPEN / M6.17-OPEN) may either
+	# replace Stage-2 or chainload from 0x1c0000..0x240000.
+	ub_ascii="$(dd if="$ub_dev" bs=65536 count=40 2>/dev/null | LC_ALL=C tr '\0' '\n' | LC_ALL=C tr -cd '\40-\176\12')"
 	case "$ub_ascii" in
 		*"U-Boot 2016.01"*)
 			case "$ub_ascii" in
-				*"U-Boot 202"[4-9].*|*"M6.16-OPEN"*)
+				*"U-Boot 202"[4-9].*|*"M6."[0-9]*"-OPEN"*)
 					return 0
 					;;
 			esac
-			v "refusing Syzygy dual-UBI sysupgrade while stock ZTE U-Boot 2016.01 is active in mtd0 (install Syzygy U-Boot first)"
+			v "refusing Syzygy UBI sysupgrade while stock ZTE U-Boot 2016.01 is active in mtd0 (install Syzygy U-Boot first)"
 			return 1
 			;;
 	esac
@@ -690,19 +690,71 @@ zte_dual_ubi_check_bootloader() {
 	return 0
 }
 
+zte_tar_root_is_ubi() {
+	local img="$1"
+	local cmd board_dir rmagic
+
+	[ -f "$img" ] || return 1
+	zte_is_sr1010_vendor_pkg "$img" && return 1
+	cmd="$(identify_if_gzip "$img")cat"
+	board_dir="$($cmd < "$img" 2>/dev/null | tar tf - 2>/dev/null | grep -m 1 '^sysupgrade-.*/$')"
+	board_dir="${board_dir%/}"
+	[ -n "$board_dir" ] || return 1
+	rmagic="$($cmd < "$img" 2>/dev/null | tar xOf - "$board_dir/root" 2>/dev/null | dd bs=4 count=1 2>/dev/null | hexdump -v -n 4 -e '1/1 "%02x"')"
+	[ "$rmagic" = "55424923" ]
+}
+
+zte_shared_ubi_prepare_overlay() {
+	local ubidev="$1"
+	local ubivol mnt=/tmp/zte_overlay
+
+	[ -n "$ubidev" ] || return 0
+	ubivol="$(zte_find_ubi_vol "$ubidev" rootfs_data)"
+	if [ -z "$ubivol" ]; then
+		ubimkvol "/dev/$ubidev" -N rootfs_data -m >/dev/null 2>&1 || true
+		ubivol="$(zte_find_ubi_vol "$ubidev" rootfs_data)"
+	fi
+	[ -n "$ubivol" ] || {
+		v "failed to create rootfs_data on $ubidev; overlay will be initialized on boot"
+		return 0
+	}
+
+	mkdir -p "$mnt"
+	if ! mount -t ubifs "/dev/$ubivol" "$mnt" 2>/dev/null; then
+		v "cannot mount $ubivol for backup restore; overlay will be initialized on boot"
+		rmdir "$mnt" 2>/dev/null || true
+		return 0
+	fi
+
+	rm -rf "$mnt"/* "$mnt"/.[!.]* "$mnt"/..?* 2>/dev/null || true
+	[ -n "$UPGRADE_BACKUP" ] && [ -f "$UPGRADE_BACKUP" ] &&
+		cp "$UPGRADE_BACKUP" "$mnt/${BACKUP_FILE:-sysupgrade.tgz}"
+
+	sync
+	umount "$mnt"
+	rmdir "$mnt" 2>/dev/null || true
+}
+
 zte_dual_ubi_check_image() {
 	local img="$1"
-	local board kmtd rmtd cmd board_dir kmagic rmagic ksz rsz kpart_sz rpart_sz
+	local board kmtd rmtd rdata cmd board_dir kmagic rmagic ksz rsz kpart_sz rpart_sz
 
 	if zte_is_sr1010_vendor_pkg "$img"; then
-		v "refusing legacy 0x99999999 vendor image on Syzygy dual-UBI layout"
+		v "refusing legacy 0x99999999 vendor image on Syzygy UBI layout"
 		return 1
 	fi
 
 	kmtd="$(find_mtd_index kernel)"
 	rmtd="$(find_mtd_index rootfs)"
-	if [ -z "$kmtd" ] || [ -z "$rmtd" ] || [ -z "$(find_mtd_index rootfs_data)" ]; then
-		v "dual-UBI kernel/rootfs/rootfs_data MTD partitions not found"
+	rdata="$(find_mtd_index rootfs_data)"
+	if [ -z "$rmtd" ] || [ -z "$rdata" ]; then
+		rmtd="$(find_mtd_index ubi)"
+		if [ -z "$kmtd" ] || [ -z "$rmtd" ]; then
+			v "Syzygy kernel/rootfs/rootfs_data or kernel/ubi MTD partitions not found"
+			return 1
+		fi
+	elif [ -z "$kmtd" ]; then
+		v "dual-UBI kernel MTD partition not found"
 		return 1
 	fi
 
@@ -792,14 +844,22 @@ zte_dual_ubi_detach_mtd() {
 
 zte_dual_ubi_do_upgrade() {
 	local img="$1"
-	local board kmtd rmtd kdev rdev cmd board_dir kmagic rmagic ksz rsz kpart_sz rpart_sz
+	local board kmtd rmtd rdata shared_ubi=0 kdev rdev cmd board_dir kmagic rmagic ksz rsz kpart_sz rpart_sz
 	local ubidev rvol
 	local ktmp="/tmp/dual-ubi-kernel.bin"
 
 	kmtd="$(find_mtd_index kernel)"
 	rmtd="$(find_mtd_index rootfs)"
-	if [ -z "$kmtd" ] || [ -z "$rmtd" ] || [ -z "$(find_mtd_index rootfs_data)" ]; then
-		v "dual-UBI kernel/rootfs/rootfs_data MTD partitions not found"
+	rdata="$(find_mtd_index rootfs_data)"
+	if [ -z "$rmtd" ] || [ -z "$rdata" ]; then
+		rmtd="$(find_mtd_index ubi)"
+		shared_ubi=1
+		if [ -z "$kmtd" ] || [ -z "$rmtd" ]; then
+			v "Syzygy kernel/rootfs/rootfs_data or kernel/ubi MTD partitions not found"
+			return 1
+		fi
+	elif [ -z "$kmtd" ]; then
+		v "dual-UBI kernel MTD partition not found"
 		return 1
 	fi
 
@@ -939,7 +999,11 @@ zte_dual_ubi_do_upgrade() {
 	fi
 
 	sync
-	zte_ubi_reset_overlay
+	if [ "$shared_ubi" -eq 1 ]; then
+		zte_shared_ubi_prepare_overlay "$ubidev"
+	else
+		zte_ubi_reset_overlay
+	fi
 }
 
 zte_onu_do_upgrade() {
@@ -971,7 +1035,11 @@ zte_onu_do_upgrade() {
 	}
 
 	sync
-	zte_ubi_reset_overlay
+	if [ "$shared_ubi" -eq 1 ]; then
+		zte_shared_ubi_prepare_overlay "$ubidev"
+	else
+		zte_ubi_reset_overlay
+	fi
 }
 
 zte_plugin_reset_overlay() {
@@ -1041,9 +1109,13 @@ platform_check_image() {
 					v "flash upgrade disabled: target MTD partition is read-only"
 					return 1
 				fi
-				CI_KERNPART="kernel"
-				CI_UBIPART="ubi"
-				nand_do_platform_check "$(zte_board_name)" "$1"
+				if zte_tar_root_is_ubi "$1"; then
+					zte_dual_ubi_check_image "$1"
+				else
+					CI_KERNPART="kernel"
+					CI_UBIPART="ubi"
+					nand_do_platform_check "$(zte_board_name)" "$1"
+				fi
 			elif [ -n "$(find_mtd_index kernel)" ] && [ -n "$rfs" ] && [ -n "$rdata" ]; then
 				k="$(find_mtd_index kernel)"
 				if ! zte_mtd_is_writeable "$k" || ! zte_mtd_is_writeable "$rfs" || \
@@ -1106,9 +1178,16 @@ platform_do_upgrade() {
 					v "flash upgrade disabled: target MTD partition is read-only"
 					return 1
 				fi
-				CI_KERNPART="kernel"
-				CI_UBIPART="ubi"
-				nand_do_upgrade "$1"
+				if zte_tar_root_is_ubi "$1"; then
+					zte_dual_ubi_do_upgrade "$1" || {
+						v "ZTE Syzygy single-UBI firmware flash failed"
+						return 1
+					}
+				else
+					CI_KERNPART="kernel"
+					CI_UBIPART="ubi"
+					nand_do_upgrade "$1"
+				fi
 			elif [ -n "$(find_mtd_index kernel)" ] && [ -n "$rfs" ] && [ -n "$rdata" ]; then
 				k="$(find_mtd_index kernel)"
 				if ! zte_mtd_is_writeable "$k" || ! zte_mtd_is_writeable "$rfs" || \
