@@ -2075,9 +2075,12 @@ static void handle_controller_wsc_m1(struct i1905_ctx *ctx, int rx_ifindex,
 						     rx_ifindex, rx_ifname, now_mono);
 	if (peer) {
 		/*
-		 * E6-114 Counter-Proof Fix: Always honor an explicit 0x0009 WSC M1 request
-		 * (now WPA3-SAE capable via 0x0040/0x0060; bound ZWRT agents filter M2 in ucode).
+		 * Keep native ZWRT<->ZWRT pairing on ZML2 in zwrt_hybrid mode so WSC M2
+		 * never races ZML2_SUB_ONBOARD_OFFER or enrolls native ZWRT peers as external
+		 * enr_<mac> devices. Explicit easymesh_std controllers still honor WSC M1.
 		 */
+		if (peer->is_zwrt && ctx->proto_mode == PROTO_MODE_ZWRT_HYBRID)
+			return;
 		if (opt_ruid)
 			peer_learn_radio(peer, opt_ruid, cur_band, true);
 		if (m1.manufacturer[0] && !peer->is_zwrt) {
@@ -3253,7 +3256,8 @@ static const struct i1905_local_radio *find_local_radio_by_band(const struct i19
 }
 
 static void slave_send_wsc_m1(struct i1905_ctx *ctx, int rx_ifindex,
-			      const uint8_t registrar_mac[6], uint8_t band)
+			      const uint8_t registrar_mac[6], uint8_t band,
+			      int64_t now_mono)
 {
 	uint8_t m1[512], tlvs[900], uuid_e[16], radio_attr[11];
 	size_t moff = 0, off = 0;
@@ -3305,6 +3309,7 @@ static void slave_send_wsc_m1(struct i1905_ctx *ctx, int rx_ifindex,
 	ctx->slave_m1_raw_len = moff;
 	ctx->slave_m1_band = band;
 	ctx->slave_m1_active = true;
+	ctx->slave_m1_mono = now_mono;
 
 	/* WFA Multi-AP §17.2.7 TLV 0x85: [6B RUID][1B max_bss][1B n_opcls][1B opcls][1B max_txp][1B n_nonop=0] */
 	if (lr && !is_zero_mac(lr->ruid)) {
@@ -5728,7 +5733,7 @@ static int agent_send_ap_metrics_response(struct i1905_ctx *ctx,
 					  uint8_t n_q_bssids)
 {
 	uint8_t *rtlvs = ctx->tx_scratch;
-	size_t cap = sizeof(ctx->tx_scratch) - 64U;
+	size_t cap = (peer && peer->is_tplink_ez) ? 1280U : (sizeof(ctx->tx_scratch) - 64U);
 	size_t roff = 0;
 
 	for (uint8_t b = 0; b < ctx->local_bss_count && b < I1905_MAX_PEER_BSSIDS; b++) {
@@ -6012,6 +6017,12 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 							memcpy(peer->sta_bssid[idx], bss_m, 6U);
 							peer->sta_band[idx] = peer_resolve_bssid_band(peer, bss_m);
 							peer->sta_age_sec[idx] = 0U;
+							peer->sta_wifi_gen[idx] = 0U;
+							peer->sta_cap_retries[idx] = 0U;
+							peer->sta_11kv[idx] = 0U;
+							peer->sta_rssi[idx] = 0;
+							peer->sta_rx_mbps[idx] = 0U;
+							peer->sta_tx_mbps[idx] = 0U;
 						}
 						send_client_cap_query(ctx, peer, bss_m, sta_m);
 						if (ctx->ev_cb) {
@@ -6110,12 +6121,14 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 		if (ctx->local_radio_count > 0U && ctx->local_bss_count > 0U) {
 			uint8_t nr = (ctx->local_radio_count > I1905_MAX_RADIOS) ?
 				     I1905_MAX_RADIOS : ctx->local_radio_count;
-			op_bss[boff++] = nr;
-			bss_cfg[coff++] = nr;
+			uint8_t written_r = 0U;
+			size_t boff_cnt = boff++;
+			size_t coff_cnt = coff++;
 			for (uint8_t r = 0; r < nr; r++) {
 				const struct i1905_local_radio *lr = &ctx->local_radios[r];
 				if (boff + 7U > sizeof(op_bss) || coff + 7U > sizeof(bss_cfg))
 					break;
+				written_r++;
 				memcpy(op_bss + boff, lr->ruid, 6U); boff += 6U;
 				memcpy(bss_cfg + coff, lr->ruid, 6U); coff += 6U;
 				size_t nbss_pos = boff++;
@@ -6144,6 +6157,8 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 				op_bss[nbss_pos] = nbss;
 				bss_cfg[cbss_pos] = cbss;
 			}
+			op_bss[boff_cnt] = written_r;
+			bss_cfg[coff_cnt] = written_r;
 		} else {
 			op_bss[boff++] = 2U;
 			for (uint8_t r = 0; r < 2U; r++) {
@@ -6639,7 +6654,8 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 					(req_band == 0x04U) ? "band=6G -> 0x0008 Resp" :
 					((req_band == 1U) ? "band=5G -> 0x0008 Resp" : "band=2.4G -> 0x0008 Resp"));
 		}
-	} else if (mtype == CMDU_AP_AUTOCONFIG_RESPONSE && !ctx->is_controller) {
+	} else if (mtype == CMDU_AP_AUTOCONFIG_RESPONSE && !ctx->is_controller &&
+		   (ctx->enabled || now_mono < ctx->pair_until_mono)) {
 		uint8_t fband = 0;
 		size_t p = 0;
 		while (p + 3U <= tlvs_len) {
@@ -6651,13 +6667,17 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 				fband = tlvs[p + 3U];
 			p += 3U + l;
 		}
-		uint8_t band = (fband == 0x04U) ? 2U : ((fband >= 1U) ? 1U : 0U);
-		slave_send_wsc_m1(ctx, rx_ifindex, src_mac, band);
+		if (!ctx->slave_m1_active || (ctx->slave_m1_mono > 0 && (now_mono - ctx->slave_m1_mono) >= 12)) {
+			uint8_t band = (fband == 0x04U) ? 2U : ((fband >= 1U) ? 1U : 0U);
+			ctx->slave_done_bands = 0;
+			slave_send_wsc_m1(ctx, rx_ifindex, src_mac, band, now_mono);
+		}
 	} else if (mtype == CMDU_AP_AUTOCONFIG_RENEW && !ctx->is_controller && ctx->enabled) {
 		/*
 		 * E6-029 / E6-114 Counter-Proof Fix: WFA Multi-AP §7.1 requires direct 0x0009
 		 * WSC M1 to Controller on 0x000A Renew. Guard against back-to-back dual-band
-		 * 0x000A bursts clobbering an in-flight DH-1536 keypair (slave_m1_active).
+		 * 0x000A bursts clobbering an in-flight DH-1536 keypair (slave_m1_active),
+		 * while allowing recovery after a 12s timeout if a previous M1/M2 was lost.
 		 */
 		uint8_t fband = 0;
 		size_t p = 0;
@@ -6672,10 +6692,10 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 				memcpy(ctx->ctrl_al_mac, tlvs + p + 3U, 6U);
 			p += 3U + l;
 		}
-		if (!ctx->slave_m1_active) {
+		if (!ctx->slave_m1_active || (ctx->slave_m1_mono > 0 && (now_mono - ctx->slave_m1_mono) >= 12)) {
 			uint8_t band = (fband == 0x04U) ? 2U : ((fband >= 1U) ? 1U : 0U);
 			ctx->slave_done_bands = 0;
-			slave_send_wsc_m1(ctx, rx_ifindex, src_mac, band);
+			slave_send_wsc_m1(ctx, rx_ifindex, src_mac, band, now_mono);
 		}
 	} else if (mtype == CMDU_AP_AUTOCONFIG_WSC &&
 		   ctx->proto_mode != PROTO_MODE_PASSIVE_ONLY) {
@@ -6713,7 +6733,8 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 				if (ctx->is_controller && ctx->enabled) {
 					handle_controller_wsc_tlv(ctx, rx_ifindex, rx_ifname,
 								  src_mac, mid, rx_ruid, v, l, now_mono);
-				} else if (!ctx->is_controller) {
+				} else if (!ctx->is_controller &&
+					   (ctx->enabled || now_mono < ctx->pair_until_mono)) {
 					if (slave_handle_wsc_m2(ctx, src_mac, rx_ifname, v, l, m2_idx)) {
 						slave_got_m2 = true;
 						m2_idx++;
@@ -6730,10 +6751,11 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 
 			ctx->slave_done_bands |= done_bit;
 			ctx->slave_m1_active = false;
+			ctx->slave_m1_mono = 0;
 			zm_memzero_explicit(ctx->slave_priv, sizeof(ctx->slave_priv));
 
 			if (!(ctx->slave_done_bands & other_bit))
-				slave_send_wsc_m1(ctx, rx_ifindex, src_mac, other_band);
+				slave_send_wsc_m1(ctx, rx_ifindex, src_mac, other_band, now_mono);
 		}
 	} else if (mtype == CMDU_CHANNEL_SEL_REQ && !ctx->is_controller && ctx->enabled) {
 		/*
@@ -6818,6 +6840,7 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 		(void)send_cmdu_peer_auto(ctx, peer, rx_ifindex, src_mac,
 					  CMDU_CHANNEL_SEL_RESP, mid,
 					  resp_tlv, sizeof(resp_tlv), roff);
+		bool emitted_radio_cfg = false;
 		if (ctx->ev_cb) {
 			static const char * const bnames[3] = { "2g", "5g", "6g" };
 			for (uint8_t b = 0; b < 3U; b++) {
@@ -6827,10 +6850,12 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 						 "{\"band\":\"%s\",\"channel\":%d,\"txpower\":%d}",
 						 bnames[b], band_ch[b], band_pwr[b]);
 					ctx->ev_cb(ctx->cb_priv, "slave_radio_cfg", src_mac, rx_ifname, jbuf);
+					emitted_radio_cfg = true;
 				}
 			}
 		}
-		(void)i1905_agent_send_oper_chan_report(ctx, now_mono);
+		if (!emitted_radio_cfg)
+			(void)i1905_agent_send_oper_chan_report(ctx, now_mono);
 	} else if (mtype == CMDU_CHANNEL_SEL_RESP) {
 		ack_reliable_cmdu(ctx, mid);
 	} else if (mtype == CMDU_OPERATING_CHANNEL_REPORT) {
@@ -7105,20 +7130,20 @@ static void dispatch_complete_cmdu(struct i1905_ctx *ctx, int rx_ifindex,
 		inv[ioff++] = l_sn; memcpy(inv + ioff, sn_s, l_sn); ioff += l_sn;
 		inv[ioff++] = l_sw; memcpy(inv + ioff, sw_s, l_sw); ioff += l_sw;
 		inv[ioff++] = l_ee; memcpy(inv + ioff, ee_s, l_ee); ioff += l_ee;
-		inv[ioff++] = rcnt;
+		size_t inv_rcnt_pos = ioff++;
+		uint8_t inv_rcnt = 0U;
 		for (uint8_t r = 0; r < rcnt && r < I1905_MAX_RADIOS && ioff + 7U + l_ch <= sizeof(inv); r++) {
 			memcpy(inv + ioff, rlist[r].ruid, 6U); ioff += 6U;
 			inv[ioff++] = l_ch; memcpy(inv + ioff, chip_s, l_ch); ioff += l_ch;
+			inv_rcnt++;
 		}
+		inv[inv_rcnt_pos] = inv_rcnt;
 		(void)tlv_put(rtlvs, sizeof(rtlvs), &roff, TLV_MAP_DEVICE_INVENTORY, inv, (uint16_t)ioff);
 
 		ctx->cap_rpt_tx++;
-		if (send_cmdu_peer_auto(ctx, peer, rx_ifindex, src_mac,
-					CMDU_AP_CAP_REPORT, mid,
-					rtlvs, sizeof(rtlvs), roff) == 0 &&
-		    roff <= I1905_PEND_ACK_MAX_LEN)
-			queue_reliable_cmdu(ctx, peer, rx_ifindex, src_mac,
-					    CMDU_AP_CAP_REPORT, mid, rtlvs, roff);
+		(void)send_cmdu_peer_auto(ctx, peer, rx_ifindex, src_mac,
+					  CMDU_AP_CAP_REPORT, mid,
+					  rtlvs, sizeof(rtlvs), roff);
 	} else if (mtype == CMDU_AP_CAP_REPORT) {
 		ctx->cap_rpt_rx++;
 		if (peer) {
@@ -8329,6 +8354,12 @@ void i1905_periodic_tick(struct i1905_ctx *ctx, int64_t now_mono)
 {
 	ctx->last_tick_mono = now_mono;
 	wsc_prune_sessions(ctx, now_mono);
+	if (ctx->slave_m1_active && ctx->slave_m1_mono > 0 &&
+	    (now_mono - ctx->slave_m1_mono) >= 12) {
+		ctx->slave_m1_active = false;
+		ctx->slave_m1_mono = 0;
+		zm_memzero_explicit(ctx->slave_priv, sizeof(ctx->slave_priv));
+	}
 
 	/* 0. WFA Multi-AP §17.1 Reliable Unicast CMDU Retransmission (1s x max 2 retries) */
 	if (ctx->enabled && ctx->proto_mode != PROTO_MODE_PASSIVE_ONLY) {

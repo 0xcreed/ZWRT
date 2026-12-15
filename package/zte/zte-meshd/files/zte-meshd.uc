@@ -5002,12 +5002,45 @@ function assemble_topology_snapshot() {
 	};
 }
 
+function backup_agent_net_configs() {
+	mkdir(NET_BAK_DIR);
+	for (let f in [ 'network', 'dhcp', 'firewall', 'wireless', 'zte_mesh' ]) {
+		const src = `/etc/config/${f}`;
+		const dst = `${NET_BAK_DIR}/${f}`;
+		if (access(src) && !access(dst)) {
+			const raw = readfile(src);
+			if (raw) writefile(dst, raw);
+		}
+	}
+}
+
+function cleanup_temp_easymesh_bsta() {
+	if (!state.temp_bsta_created)
+		return;
+	state.temp_bsta_created = false;
+	const radio_sec = state.temp_bsta_radio || '';
+	const was_dis = !!state.temp_bsta_radio_was_disabled;
+	state.temp_bsta_radio = '';
+	state.temp_bsta_radio_was_disabled = false;
+	if (state.cfg.enabled && length(state.cfg.bsta_ssid || '') > 0)
+		return;
+	const uci = cursor();
+	if (uci.load('wireless') && uci.get('wireless', 'zmesh_bsta')) {
+		uci.delete('wireless', 'zmesh_bsta');
+		if (was_dis && length(radio_sec) > 0 && uci.get('wireless', radio_sec))
+			uci.set('wireless', radio_sec, 'disabled', '1');
+		uci.commit('wireless');
+		system('/sbin/wifi reload >/dev/null 2>&1 &');
+	}
+}
+
 function close_controller_pair_channels() {
 	for (let name in bus_list()) {
 		if (name == 'hostapd.zmesh_bh_ap' || index(name, 'hostapd.zmesh_ap_') == 0 ||
 		    index(name, 'wpa_supplicant.') == 0)
 			bus_call(name, 'wps_cancel', {});
 	}
+	cleanup_temp_easymesh_bsta();
 }
 
 function ensure_temp_easymesh_bsta_for_wps() {
@@ -5034,6 +5067,9 @@ function ensure_temp_easymesh_bsta_for_wps() {
 	const uci = cursor();
 	if (!uci.load('wireless'))
 		return false;
+	state.temp_bsta_created = true;
+	state.temp_bsta_radio = target_r.section;
+	state.temp_bsta_radio_was_disabled = (uci.get('wireless', target_r.section, 'disabled') == '1');
 	uci.set('wireless', target_r.section, 'disabled', '0');
 	uci.set('wireless', 'zmesh_bsta', 'wifi-iface');
 	uci.set('wireless', 'zmesh_bsta', 'zmesh_managed', '1');
@@ -5126,7 +5162,11 @@ function start_wps_pairing(sec, source, prefer_role) {
 	load_config();
 	state.pair_conflict_mac = '';
 	state.slave_m2_2g_ssid = '';
+	state.slave_m2_2g_key = '';
+	state.slave_m2_2g_enc = '';
 	state.slave_m2_5g_ssid = '';
+	state.slave_m2_5g_key = '';
+	state.slave_m2_5g_enc = '';
 	state.pair_progress = [];
 
 	if (pref == 'controller' || pref == 'master') {
@@ -5212,8 +5252,17 @@ function start_wps_pairing(sec, source, prefer_role) {
 			'已开启设备配对窗口：请按下子路由机身“易展”或“Mesh / WPS”按键，或直接通过网线接入 LAN 口');
 	} else if (state.pair_mode == 'agent_onboard') {
 		bus_call('zte.mesh.net', 'i1905_action', { cmd: 'l2_onboard_req' });
-		bus_call('zte.mesh.net', 'i1905_action', { cmd: 'slave_search', band: 0 });
-		bus_call('zte.mesh.net', 'i1905_action', { cmd: 'slave_search', band: 1 });
+		const start_em_search = () => {
+			if (state.pair_mode != 'agent_onboard' || state.onboard_inflight ||
+			    (state.cfg.onboard_state == 'bound' && state.cfg.arch_mode == 'zwrt_hybrid'))
+				return;
+			bus_call('zte.mesh.net', 'i1905_action', { cmd: 'slave_search', band: 0 });
+			bus_call('zte.mesh.net', 'i1905_action', { cmd: 'slave_search', band: 1 });
+		};
+		if (state.cfg.arch_mode == 'zwrt_hybrid')
+			uloop.timer(2500, start_em_search);
+		else
+			start_em_search();
 		let sup_started = 0;
 		for (let name in bus_list()) {
 			if (index(name, 'wpa_supplicant.') == 0) {
@@ -5542,7 +5591,7 @@ const ubus_methods = {
 				}
 			} else if (ev == 'wsc_m2_applied' && (state.role == 'agent' || state.pair_mode == 'agent_onboard') && type(pkt) == 'object') {
 				if (state.cfg.onboard_state == 'bound' && state.cfg.arch_mode == 'zwrt_hybrid' &&
-				    length(state.cfg.controller_id || '') == 12 && length(state.cfg.mesh_token || '') >= 16)
+				    length(state.cfg.controller_id || '') == 12)
 					return { ok: true };
 				const uci = cursor();
 				uci.load('zte_mesh');
@@ -5563,10 +5612,13 @@ const ubus_methods = {
 				if (length(pkt.ssid || '') > 0) {
 					const ctrl_id = sanitize_hex_mac(smac);
 					const was_uncfg = (state.role != 'agent' || state.lan_proto != 'dhcp');
+					const was_pairing = (state.pair_mode == 'agent_onboard' || was_uncfg);
+					if (was_uncfg)
+						backup_agent_net_configs();
 					uci.set('zte_mesh', 'global', 'enabled', '1');
 					uci.set('zte_mesh', 'global', 'role', 'agent');
 					uci.set('zte_mesh', 'global', 'onboard_state', 'bound');
-					if (state.cfg.arch_mode == 'zwrt_hybrid' && !length(state.cfg.mesh_token || ''))
+					if (state.cfg.arch_mode == 'zwrt_hybrid' && state.cfg.onboard_state != 'bound')
 						uci.set('zte_mesh', 'global', 'arch_mode', 'easymesh_std');
 					if (length(ctrl_id) == 12)
 						uci.set('zte_mesh', 'global', 'controller_id', ctrl_id);
@@ -5581,6 +5633,7 @@ const ubus_methods = {
 							uci.set('zte_mesh', 'global', 'bsta_ssid', pkt.ssid);
 							uci.set('zte_mesh', 'global', 'bsta_key', pkt.key || '');
 							uci.set('zte_mesh', 'global', 'bsta_enc', pkt.encryption || 'psk2');
+							state.temp_bsta_created = false;
 						}
 					}
 					if (is_fh) {
@@ -5588,23 +5641,25 @@ const ubus_methods = {
 						if (uci.get('zte_mesh', nsec))
 							uci.delete('zte_mesh', nsec, `band_${pkt.band || '5g'}_disabled`);
 						if (+(pkt.slot || 0) == 0 || !is_bh) {
-							if (pkt.band == '2g')
+							if (pkt.band == '2g') {
 								state.slave_m2_2g_ssid = pkt.ssid;
-							else if (pkt.band == '5g')
+								state.slave_m2_2g_key = pkt.key || '';
+								state.slave_m2_2g_enc = pkt.encryption || 'psk2';
+							} else if (pkt.band == '5g') {
 								state.slave_m2_5g_ssid = pkt.ssid;
+								state.slave_m2_5g_key = pkt.key || '';
+								state.slave_m2_5g_enc = pkt.encryption || 'psk2';
+							}
 
 							if (length(state.slave_m2_2g_ssid) > 0 && length(state.slave_m2_5g_ssid) > 0 &&
 							    state.slave_m2_2g_ssid != state.slave_m2_5g_ssid) {
 								uci.set('zte_mesh', 'global', 'smart_connect', '0');
 								uci.set('zte_mesh', 'global', 'ssid', state.slave_m2_2g_ssid);
+								uci.set('zte_mesh', 'global', 'key', state.slave_m2_2g_key || '');
+								uci.set('zte_mesh', 'global', 'encryption', state.slave_m2_2g_enc || 'psk2');
 								uci.set('zte_mesh', 'global', 'ssid_5g', state.slave_m2_5g_ssid);
-								if (pkt.band == '5g') {
-									uci.set('zte_mesh', 'global', 'key_5g', pkt.key || '');
-									uci.set('zte_mesh', 'global', 'encryption_5g', pkt.encryption || 'psk2');
-								} else {
-									uci.set('zte_mesh', 'global', 'key', pkt.key || '');
-									uci.set('zte_mesh', 'global', 'encryption', pkt.encryption || 'psk2');
-								}
+								uci.set('zte_mesh', 'global', 'key_5g', state.slave_m2_5g_key || '');
+								uci.set('zte_mesh', 'global', 'encryption_5g', state.slave_m2_5g_enc || 'psk2');
 							} else {
 								uci.set('zte_mesh', 'global', 'ssid', pkt.ssid);
 								uci.set('zte_mesh', 'global', 'key', pkt.key || '');
@@ -5623,6 +5678,7 @@ const ubus_methods = {
 							nu.set('dhcp', 'lan', 'dhcpv4', 'disabled');
 							nu.set('dhcp', 'lan', 'ra', 'disabled');
 							nu.set('dhcp', 'lan', 'dhcpv6', 'disabled');
+							nu.set('dhcp', 'lan', 'ndp', 'disabled');
 							nu.commit('dhcp');
 							system('/etc/init.d/dnsmasq reload >/dev/null 2>&1 &');
 						}
@@ -5634,13 +5690,15 @@ const ubus_methods = {
 							system('(/etc/init.d/network reload; ifup lan) >/dev/null 2>&1 &');
 						}
 					}
-					state.pair_mode = 'idle';
-					state.pair_until = 0;
-					set_wps_led('solid5s');
-					record_pair_progress(3, 'EasyMesh', smac, 'wsc_m2_applied',
-						sprintf('已应用上级 EasyMesh 主路由 (%s) 下发的 %s 无线配置', smac, pkt.ssid));
 					load_config();
-					sync_transport_config({ pair_sec: 0 });
+					if (was_pairing) {
+						state.pair_mode = 'idle';
+						state.pair_until = 0;
+						set_wps_led('solid5s');
+						record_pair_progress(3, 'EasyMesh', smac, 'wsc_m2_applied',
+							sprintf('已应用上级 EasyMesh 主路由 (%s) 下发的 %s 无线配置', smac, pkt.ssid));
+						sync_transport_config({ pair_sec: 0 });
+					}
 					apply_local_wireless(state.cfg, state.cfg.overrides[state.node_id], false);
 				}
 			} else if (ev == 'slave_radio_cfg' && state.role == 'agent' && type(pkt) == 'object') {
@@ -6428,6 +6486,11 @@ if (_ubus_conn) {
 			return;
 		if (state.role == 'controller' || state.role == 'master')
 			return;
+		if (state.pair_mode != 'agent_onboard')
+			return;
+		if (length(msg.ifname || '') > 0 && msg.ifname != 'zmesh_bsta')
+			return;
+		backup_agent_net_configs();
 		const enc_raw = lc('' + (msg.encryption || 'psk2'));
 		const enc = (index(enc_raw, 'sae') >= 0) ? 'sae-mixed' : ((enc_raw == 'none') ? 'none' : 'psk2');
 		const uci = cursor();
@@ -6436,13 +6499,13 @@ if (_ubus_conn) {
 			uci.set('zte_mesh', 'global', 'mesh');
 		uci.set('zte_mesh', 'global', 'enabled', '1');
 		uci.set('zte_mesh', 'global', 'role', 'agent');
-		uci.set('zte_mesh', 'global', 'onboard_state', 'bound');
-		if (state.cfg.arch_mode == 'zwrt_hybrid' && !length(state.cfg.mesh_token || ''))
-			uci.set('zte_mesh', 'global', 'arch_mode', 'easymesh_std');
+		if (state.cfg.onboard_state != 'bound')
+			uci.set('zte_mesh', 'global', 'onboard_state', 'pairing');
 		uci.set('zte_mesh', 'global', 'bsta_ssid', '' + msg.ssid);
 		uci.set('zte_mesh', 'global', 'bsta_key', '' + (msg.key || ''));
 		uci.set('zte_mesh', 'global', 'bsta_enc', enc);
 		uci.commit('zte_mesh');
+		state.temp_bsta_created = false;
 
 		set_temp_dhcp_hold(false);
 		const nu = cursor();
@@ -6453,6 +6516,7 @@ if (_ubus_conn) {
 			nu.set('dhcp', 'lan', 'dhcpv4', 'disabled');
 			nu.set('dhcp', 'lan', 'ra', 'disabled');
 			nu.set('dhcp', 'lan', 'dhcpv6', 'disabled');
+			nu.set('dhcp', 'lan', 'ndp', 'disabled');
 			nu.commit('dhcp');
 			system('/etc/init.d/dnsmasq reload >/dev/null 2>&1 &');
 		}
@@ -6469,9 +6533,23 @@ if (_ubus_conn) {
 		record_pair_progress(2, 'EasyMesh', state.br_mac, 'wps_bsta_creds',
 			sprintf('已通过空中 Multi-AP WPS 获取回程凭据 (%s)，正在建立 4 地址无线回程并同步配置', msg.ssid));
 		uloop.timer(4500, () => {
+			if (state.onboard_inflight ||
+			    (state.cfg.onboard_state == 'bound' && state.cfg.arch_mode == 'zwrt_hybrid'))
+				return;
 			sync_transport_config({ pair_sec: 90, rebind: true });
-			bus_call('zte.mesh.net', 'i1905_action', { cmd: 'slave_search', band: 0 });
-			bus_call('zte.mesh.net', 'i1905_action', { cmd: 'slave_search', band: 1 });
+			const run_em_search = () => {
+				if (state.onboard_inflight ||
+				    (state.cfg.onboard_state == 'bound' && state.cfg.arch_mode == 'zwrt_hybrid'))
+					return;
+				bus_call('zte.mesh.net', 'i1905_action', { cmd: 'slave_search', band: 0 });
+				bus_call('zte.mesh.net', 'i1905_action', { cmd: 'slave_search', band: 1 });
+			};
+			if (state.cfg.arch_mode == 'zwrt_hybrid') {
+				bus_call('zte.mesh.net', 'i1905_action', { cmd: 'l2_onboard_req' });
+				uloop.timer(2500, run_em_search);
+			} else {
+				run_em_search();
+			}
 		});
 	});
 }
