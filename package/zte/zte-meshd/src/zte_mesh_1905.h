@@ -419,7 +419,6 @@ struct i1905_dedup_slot {
 
 struct i1905_ctx {
 	uint8_t al_mac[6];
-	uint8_t wan_mac[6];
 	uint8_t bsta_mac[6];
 	uint8_t bsta_band;
 	uint8_t ipv4[4];
@@ -544,6 +543,7 @@ struct i1905_ctx {
 
 	/* Slave / Enrollee WSC M1 pending session */
 	bool slave_m1_active;
+	int64_t slave_m1_mono;
 	uint8_t slave_m1_band;
 	uint8_t slave_done_bands; /* bit0=2.4G, bit1=5G, bit2=6G */
 	uint8_t slave_priv[ZM_DH1536_PRIV_LEN];
