@@ -1271,7 +1271,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
  struct pci_driver mt7915_hif_driver = {
 --- /dev/null
 +++ b/mt7915/zte_woe.c
-@@ -0,0 +1,1912 @@
+@@ -0,0 +1,2017 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279132 / ZX279133 0-CPU Hardware WOE Adapter for mt76 / mt7915e (MT7916)
@@ -1712,6 +1712,17 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +
 +	if (!b)
 +		return false;
++	if (likely(woe_get_num_of_ept_cpu_txd(b->woe_id) > 0U &&
++		   woe_get_num_of_ept_cpu_dmad(b->woe_id) > 0U))
++		return true;
++
++	/*
++	 * Lazy on-full reaper sync: during >1023-packet slow-path bursts
++	 * (multicast/ARP/mgmt) before NAPI rx_poll_complete runs, software
++	 * cpu_txd_rd may lag hardware WFDMA DMA_IDX. Sync once outside
++	 * b->cpu_tx_lock to prevent false -ENOMEM drops.
++	 */
++	zte_woe_sync_tx_done(b->woe_id);
 +	return woe_get_num_of_ept_cpu_txd(b->woe_id) > 0U &&
 +	       woe_get_num_of_ept_cpu_dmad(b->woe_id) > 0U;
 +}
@@ -1772,6 +1783,36 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	}
 +}
 +
++/*
++ * Sanitize 76B MT_TXD + mt76_connac_fw_txp inside CPU_TXDRING slot:
++ * __mt76_get_txwi reuses txwi_cache without zeroing fw_txp, leaving stale
++ * scatter-gather buf[nbuf..5]/len[nbuf..5] and !vif bss_idx bytes behind.
++ */
++static void mt7915_woe_sanitize_cpu_txd(void *cpu_txd, const void *txwi,
++					u32 len0,
++					const struct mt76_txwi_cache *t)
++{
++	struct mt76_connac_fw_txp *txp;
++	u8 i;
++
++	memcpy(cpu_txd, txwi, len0);
++	if (unlikely(len0 < MT_TXD_SIZE + sizeof(*txp))) {
++		memset((u8 *)cpu_txd + len0, 0,
++		       (MT_TXD_SIZE + sizeof(*txp)) - len0);
++		return;
++	}
++
++	txp = (struct mt76_connac_fw_txp *)((u8 *)cpu_txd + MT_TXD_SIZE);
++	if (unlikely(txp->nbuf > MT_TXP_MAX_BUF_NUM))
++		txp->nbuf = MT_TXP_MAX_BUF_NUM;
++	for (i = txp->nbuf; i < MT_TXP_MAX_BUF_NUM; i++) {
++		txp->buf[i] = 0;
++		txp->len[i] = 0;
++	}
++	if (t && t->skb && !IEEE80211_SKB_CB(t->skb)->control.vif)
++		txp->bss_idx = 0;
++}
++
 +static int mt7915_woe_op_tx_add_buf(struct mt76_dev *mdev,
 +				    struct mt76_queue *q,
 +				    struct mt76_wcid *wcid,
@@ -1781,11 +1822,12 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +{
 +	struct mt7915_zte_woe_ctx *ctx = mdev->woe;
 +	struct mt7915_woe_band *b = mt7915_woe_band_by_txq(ctx, q);
-+	void *cpu_txd;
-+	struct mt76_desc *cpu_dmad;
++	void *cpu_txd = NULL;
++	struct mt76_desc *cpu_dmad = NULL;
 +	dma_addr_t cpu_txd_pa = 0;
 +	u32 txd_idx = 0, next_dmad_wr = 0, len0, len1, ctrl;
 +	unsigned long flags;
++	bool retried = false;
 +
 +	if (!b || !txwi || !tx_info) {
 +		mt7915_woe_abort_txwi(mdev, wcid, txwi, t, tx_info);
@@ -1799,12 +1841,18 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	 * Hold b->cpu_tx_lock across CPU_TXD + CPU_DMAD allocation, descriptor
 +	 * write, and pending_cpu_dmad_wr update so concurrent callers or IRQ
 +	 * notify_cpu_dmad_done() can never observe or submit an unfilled slot.
-+	 * Lock hierarchy: b->cpu_tx_lock -> woe p->tx_lock (leaf).
++	 * Lock hierarchy: q->lock -> b->cpu_tx_lock -> woe p->tx_lock (leaf).
 +	 */
++retry_alloc:
 +	spin_lock_irqsave(&b->cpu_tx_lock, flags);
 +	cpu_txd = zte_woe_alloc_cpu_txd(b->woe_id, &txd_idx, &cpu_txd_pa);
 +	if (!cpu_txd) {
 +		spin_unlock_irqrestore(&b->cpu_tx_lock, flags);
++		if (!retried) {
++			retried = true;
++			zte_woe_sync_tx_done(b->woe_id);
++			goto retry_alloc;
++		}
 +		mt7915_woe_abort_txwi(mdev, wcid, txwi, t, tx_info);
 +		return -ENOMEM;
 +	}
@@ -1813,11 +1861,16 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	if (!cpu_dmad) {
 +		zte_woe_rollback_cpu_txd(b->woe_id, txd_idx);
 +		spin_unlock_irqrestore(&b->cpu_tx_lock, flags);
++		if (!retried) {
++			retried = true;
++			zte_woe_sync_tx_done(b->woe_id);
++			goto retry_alloc;
++		}
 +		mt7915_woe_abort_txwi(mdev, wcid, txwi, t, tx_info);
 +		return -ENOMEM;
 +	}
 +
-+	memcpy(cpu_txd, txwi, len0);
++	mt7915_woe_sanitize_cpu_txd(cpu_txd, txwi, len0, t);
 +	ctrl = FIELD_PREP(MT_DMA_CTL_SD_LEN0, len0);
 +	if (len1)
 +		ctrl |= FIELD_PREP(MT_DMA_CTL_SD_LEN1, len1) |
@@ -1952,33 +2005,38 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	 * 1. Reap descriptors already consumed by WOE HW first so q->tail
 +	 * advances before forwarding new WFDMA RX DIDX entries.
 +	 */
-+	hw_rd = zte_woe_get_rx_rd_idx(b->woe_id) % ring_size;
-+	spin_lock_bh(&q->lock);
-+	while (q->queued > 0 && q->tail != hw_rd) {
-+		q->entry[q->tail].buf = NULL;
-+		q->entry[q->tail].dma_addr[0] = 0;
-+		q->tail = (q->tail + 1U) % ring_size;
-+		q->queued--;
-+		rd_reaped = true;
++	hw_rd = zte_woe_get_rx_rd_idx(b->woe_id);
++	if (likely(hw_rd < ring_size)) {
++		spin_lock_bh(&q->lock);
++		while (q->queued > 0 && q->tail != hw_rd) {
++			q->entry[q->tail].buf = NULL;
++			q->entry[q->tail].dma_addr[0] = 0;
++			q->tail = (q->tail + 1U) % ring_size;
++			q->queued--;
++			rd_reaped = true;
++		}
++		spin_unlock_bh(&q->lock);
 +	}
-+	spin_unlock_bh(&q->lock);
 +
 +	/*
 +	 * 2. Forward MT7916 WFDMA RX DIDX advance to WOE HW (428 atomically
 +	 * syncs live RX_CPU_RD_SOFT under p->tx_lock before writing RX_WR).
++	 * Reject >= ring_size (e.g. PCIe 0xffffffff glitch) without modulo.
 +	 */
-+	didx = readl(&q->regs->dma_idx) % ring_size;
-+	wr = b->rx_ring_wr % ring_size;
-+	while (wr != didx) {
-+		if (!zte_woe_ddone_wait(&q->desc[wr].ctrl))
-+			break;
-+		if (++wr >= ring_size)
-+			wr = 0;
-+	}
-+	if (wr != b->rx_ring_wr) {
-+		b->rx_ring_wr = wr;
-+		woe_set_rx_wr_index(b->woe_id, b->woe_id ? 2U : 0U, wr);
-+		wr_advanced = true;
++	didx = readl(&q->regs->dma_idx);
++	if (likely(didx < ring_size)) {
++		wr = b->rx_ring_wr % ring_size;
++		while (wr != didx) {
++			if (!zte_woe_ddone_wait(&q->desc[wr].ctrl))
++				break;
++			if (++wr >= ring_size)
++				wr = 0;
++		}
++		if (wr != b->rx_ring_wr) {
++			b->rx_ring_wr = wr;
++			woe_set_rx_wr_index(b->woe_id, b->woe_id ? 2U : 0U, wr);
++			wr_advanced = true;
++		}
 +	}
 +
 +	/* 3. Drain IDM FREE_RING2/3/4 straight into coherent RX slab SPSC */
@@ -2006,18 +2064,21 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	}
 +
 +	/* 5. Reap any additional descriptors WOE HW drained during this poll */
-+	hw_rd = zte_woe_get_rx_rd_idx(b->woe_id) % ring_size;
-+	spin_lock_bh(&q->lock);
-+	while (q->queued > 0 && q->tail != hw_rd) {
-+		q->entry[q->tail].buf = NULL;
-+		q->entry[q->tail].dma_addr[0] = 0;
-+		q->tail = (q->tail + 1U) % ring_size;
-+		q->queued--;
-+		rd_reaped = true;
++	hw_rd = zte_woe_get_rx_rd_idx(b->woe_id);
++	if (likely(hw_rd < ring_size)) {
++		spin_lock_bh(&q->lock);
++		while (q->queued > 0 && q->tail != hw_rd) {
++			q->entry[q->tail].buf = NULL;
++			q->entry[q->tail].dma_addr[0] = 0;
++			q->tail = (q->tail + 1U) % ring_size;
++			q->queued--;
++			rd_reaped = true;
++		}
++		spin_unlock_bh(&q->lock);
 +	}
-+	spin_unlock_bh(&q->lock);
 +
-+	if (rd_reaped && !wr_advanced && !READ_ONCE(ctx->ser_in_progress))
++	if (rd_reaped && !wr_advanced && !READ_ONCE(ctx->ser_in_progress) &&
++	    likely(hw_rd < ring_size))
 +		woe_update_rx_rd_index(b->woe_id, b->woe_id ? 2U : 0U, hw_rd);
 +
 +	return done;
@@ -2173,6 +2234,19 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	struct mt7915_zte_woe_ctx *ctx;
 +	u32 num_bands, i;
 +
++	/*
++	 * Compile-time MT7916 Connac2 WA 76B CT-mode TXD + fw_txp layout
++	 * gates matching ZTE WOE HW overwrite registers (TXD_LEN=0x4c,
++	 * DEFAULT_DMAD1=0x004c4048, TOKEN_LOC=0x4401, PAYLOAD_LOC=0xa801).
++	 */
++	BUILD_BUG_ON(sizeof(struct mt76_connac_fw_txp) != 44U);
++	BUILD_BUG_ON(MT_TXD_SIZE + sizeof(struct mt76_connac_fw_txp) != 76U);
++	BUILD_BUG_ON(MT_TXD_SIZE +
++		     offsetof(struct mt76_connac_fw_txp, token) != 34U);
++	BUILD_BUG_ON(MT_TXD_SIZE +
++		     offsetof(struct mt76_connac_fw_txp, buf) != 40U);
++	BUILD_BUG_ON(MT_CT_PARSE_LEN != 72U);
++
 +	if (!zte_woe_en || !is_mt7916(mdev) || !zte_woe_available())
 +		return;
 +	if (!dev_is_pci(mdev->dev))
@@ -2208,11 +2282,20 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +			continue;
 +		if (zte_woe_get_ring_info(i, &b->info))
 +			continue;
++		if (!b->info.token_count || b->info.token_start < 1024U ||
++		    b->info.token_start + b->info.token_count > 8192U) {
++			dev_err(mdev->dev,
++				"WOE%u invalid MT7916 token partition [%u..%u), skipping\n",
++				i, b->info.token_start,
++				b->info.token_start + b->info.token_count);
++			continue;
++		}
 +
 +		ctx->is_zx279132 = b->info.is_zx279132;
 +		b->token_start = b->info.token_start;
 +		b->token_end = b->info.token_start + b->info.token_count - 1U;
-+		zte_woe_register_wifi_ops(i, &mt7915_zte_woe_hw_ops, b);
++		if (zte_woe_register_wifi_ops(i, &mt7915_zte_woe_hw_ops, b))
++			continue;
 +		b->configured = true;
 +	}
 +
@@ -2355,6 +2438,28 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +	for (i = 0; i < ZTE_WOE_MAX_PORTS; i++) {
 +		struct mt7915_woe_band *b = &ctx->bands[i];
 +
++		if (b->configured) {
++			u32 loop;
++
++			/*
++			 * Quiesce & zero WOE TX/RX cursors + token pools via SER
++			 * BEFORE freeing coherent RX slab memory so in-flight IDM
++			 * buffers drain cleanly and subsequent mt7915e reloads
++			 * start from 0-aligned hardware ring pointers.
++			 */
++			woe_set_ser_mode(i, 1U);
++			for (loop = 0; loop < MT7915_ZTE_WOE_SER_READY_LOOPS;
++			     loop++) {
++				if (woe_get_ser_tx_ready(i) &&
++				    woe_get_ser_rx_ready(i))
++					break;
++				udelay(100);
++			}
++			zte_woe_rx_slab_poll_recycle(i);
++			woe_ser_reset_tx(i);
++			woe_ser_reset_rx(i);
++			woe_set_ser_mode(i, 0U);
++		}
 +		mt7915_woe_band_sg_reset(b);
 +		skb_queue_purge(&b->punt_q);
 +		if (b->tx_q)
