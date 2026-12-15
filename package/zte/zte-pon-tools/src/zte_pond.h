@@ -206,6 +206,8 @@ void zte_bytes_to_hex(const uint8_t *in, size_t in_len, char *out, bool upper);
 bool zte_parse_sn_8b(const char *s, uint8_t sn8[8]);
 bool zte_parse_mac_str(const char *s, uint8_t mac[6]);
 bool zte_is_calib_lock_active(void);
+bool zte_bosa_calib_status_ok(const char *status);
+bool zte_bosa_is_calibrated(int bus);
 int zte_find_pon_i2c_bus(void);
 int zte_find_gpon_i2c_bus(void);
 int zte_detect_active_pon_mode(const char *pon_cfg_path);
