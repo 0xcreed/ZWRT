@@ -53,6 +53,7 @@ struct pon_optical_telemetry {
 	char a2_status[16];
 	char a2_page[16];
 	char apd_lut_head[32];
+	bool calibrated;
 	bool valid_ddm;
 	double temp_c;
 	double vcc_v;
@@ -170,7 +171,6 @@ static void load_sysfs_extra(const char *netdev, struct pon_sysfs_extra *ex)
 	FILE *fp;
 
 	memset(ex, 0, sizeof(*ex));
-	snprintf(ex->init_stage, sizeof(ex->init_stage), "ready");
 	snprintf(ex->serdes_sequence, sizeof(ex->serdes_sequence), "native");
 
 	snprintf(path, sizeof(path), "/sys/class/net/%s/device/pon_status", netdev);
@@ -211,6 +211,25 @@ static void load_sysfs_extra(const char *netdev, struct pon_sysfs_extra *ex)
 			ex->regid_set = strcmp(eq, "1") == 0;
 	}
 	fclose(fp);
+}
+
+static const char *resolve_init_stage(bool have_drv,
+				      const struct zte_pon_info *info,
+				      const struct pon_sysfs_extra *ex)
+{
+	if (ex && ex->init_stage[0])
+		return ex->init_stage;
+	if (!have_drv)
+		return "unloaded";
+	return (info && info->initialized) ? "ready" : "disabled";
+}
+
+static bool pon_driver_is_active(bool have_drv,
+				 const struct zte_pon_info *info,
+				 const char *init_stage)
+{
+	return have_drv && info && info->initialized &&
+	       (!init_stage || strcmp(init_stage, "disabled") != 0);
 }
 
 #ifdef __linux__
@@ -257,6 +276,7 @@ static double mw_to_dbm(double mw)
 #endif
 
 static void read_optical_telemetry(int bus_override, int mode_hint,
+				   bool pon_active, bool allow_raw,
 				   double tx_offset_db,
 				   double rx_offset_db,
 				   struct pon_optical_telemetry *opt)
@@ -341,10 +361,14 @@ static void read_optical_telemetry(int bus_override, int mode_hint,
 	if (bus < 0)
 		return;
 	snprintf(opt->i2c_bus, sizeof(opt->i2c_bus), "%d", bus);
+	opt->calibrated = zte_bosa_calib_status_ok(opt->calib_status) &&
+			  (opt->calib_bus < 0 || opt->calib_bus == bus);
 	if (bus == opt->calib_bus)
 		snprintf(opt->chip, sizeof(opt->chip), "%s", opt->calib_chip);
-	if (opt->calib_busy)
+	if (opt->calib_busy) {
+		snprintf(opt->a2_status, sizeof(opt->a2_status), "busy");
 		return;
+	}
 
 #ifdef __linux__
 	{
@@ -361,6 +385,13 @@ static void read_optical_telemetry(int bus_override, int mode_hint,
 
 		if (i2c_reg_read(fd, 0x51U, 0x7fU, &page, 1U) == 0)
 			snprintf(opt->a2_page, sizeof(opt->a2_page), "0x%02x", page);
+
+		if (!allow_raw && (!pon_active || !opt->calibrated)) {
+			snprintf(opt->a2_status, sizeof(opt->a2_status), "%s",
+				 !pon_active ? "disabled" : "uncalibrated");
+			close(fd);
+			return;
+		}
 
 		if ((bus == zte_find_gpon_i2c_bus() ?
 		     i2c_reg_read_bytewise(fd, 0x51U, 0x60U, a2, 10U) :
@@ -383,7 +414,8 @@ static void read_optical_telemetry(int bus_override, int mode_hint,
 				double tx_mw = (double)tx_raw * 0.0001;
 				double rx_mw = (double)rx_raw * 0.0001;
 
-				snprintf(opt->a2_status, sizeof(opt->a2_status), "raw");
+				snprintf(opt->a2_status, sizeof(opt->a2_status), "%s",
+					 (allow_raw && !opt->calibrated) ? "raw-uncal" : "raw");
 				opt->valid_ddm = true;
 				opt->temp_c = (double)temp_raw / 256.0;
 				opt->vcc_v = (double)vcc_raw * 0.0001;
@@ -400,6 +432,9 @@ static void read_optical_telemetry(int bus_override, int mode_hint,
 		}
 		close(fd);
 	}
+#else
+	(void)pon_active;
+	(void)allow_raw;
 #endif
 }
 
@@ -798,7 +833,10 @@ static int cmd_status_json(const char *dev_path, const char *pon_cfg_path,
 	}
 
 	load_sysfs_extra(ucfg.netdev, &ex);
-	read_optical_telemetry(ucfg.i2c_bus, (int)info.pon_mode, ucfg.ddm_tx_offset_db, ucfg.ddm_rx_offset_db, &opt);
+	const char *init_stage = resolve_init_stage(have_drv, &info, &ex);
+	bool pon_active = pon_driver_is_active(have_drv, &info, init_stage);
+	read_optical_telemetry(ucfg.i2c_bus, (int)info.pon_mode, pon_active, false,
+			       ucfg.ddm_tx_offset_db, ucfg.ddm_rx_offset_db, &opt);
 	read_netdev_stat(ucfg.netdev, &pon_nd);
 	nvlan = collect_pon_vlan_stats(ucfg.netdev, vlans, 16U);
 
@@ -832,21 +870,21 @@ static int cmd_status_json(const char *dev_path, const char *pon_cfg_path,
 			zte_onu_state_str(info.onu_state, info.pon_mode) : "Driver Unloaded");
 	sb_appendf(&sb, ",\"onu_state_num\":%u", (unsigned int)info.onu_state);
 	sb_puts(&sb, ",\"initialized\":");
-	sb_put_json_str(&sb, info.initialized ? "1" : "0");
+	sb_put_json_str(&sb, pon_active ? "1" : "0");
 	sb_puts(&sb, ",\"init_stage\":");
-	sb_put_json_str(&sb, ex.init_stage);
+	sb_put_json_str(&sb, init_stage);
 	sb_puts(&sb, ",\"tx_enabled\":");
 	sb_put_json_str(&sb, info.tx_enabled ? "1" : "0");
 	sb_puts(&sb, ",\"rx_los\":");
-	sb_put_json_str(&sb, (!have_drv || info.rx_los) ? "1" : "0");
+	sb_put_json_str(&sb, (!have_drv || !pon_active || info.rx_los) ? "1" : "0");
 	sb_puts(&sb, ",\"bosa_opsd\":");
 	sb_put_json_str(&sb, info.bosa_opsd ? "1" : "0");
 	sb_puts(&sb, ",\"pll_locked\":");
-	sb_put_json_str(&sb, info.pll_locked ? "1" : "0");
+	sb_put_json_str(&sb, (pon_active && info.pll_locked) ? "1" : "0");
 	sb_puts(&sb, ",\"cdr_locked\":");
-	sb_put_json_str(&sb, info.cdr_locked ? "1" : "0");
+	sb_put_json_str(&sb, (pon_active && info.cdr_locked) ? "1" : "0");
 	sb_puts(&sb, ",\"ds_synced\":");
-	sb_put_json_str(&sb, info.ds_synced ? "1" : "0");
+	sb_put_json_str(&sb, (pon_active && info.ds_synced) ? "1" : "0");
 	sb_puts(&sb, ",\"keys_derived\":");
 	sb_put_json_str(&sb, info.keys_derived ? "1" : "0");
 	sb_puts(&sb, ",\"omci_mic_verified\":");
@@ -1011,6 +1049,9 @@ static int cmd_status_json(const char *dev_path, const char *pon_cfg_path,
 	sb_put_json_str(&sb, opt.a2_page);
 	sb_puts(&sb, ",\"apd_lut_head\":");
 	sb_put_json_str(&sb, opt.apd_lut_head);
+	sb_appendf(&sb, ",\"calibrated\":%s,\"ddm_valid\":%s",
+		   opt.calibrated ? "true" : "false",
+		   opt.valid_ddm ? "true" : "false");
 	sb_appendf(&sb, ",\"ddm_tx_offset\":%.2f,\"ddm_rx_offset\":%.2f",
 		   opt.ddm_tx_offset_db, opt.ddm_rx_offset_db);
 	if (opt.valid_ddm) {
@@ -1098,7 +1139,10 @@ static int cmd_status_human(const char *dev_path, const char *pon_cfg_path,
 	close(fd);
 
 	load_sysfs_extra(ucfg.netdev, &ex);
-	read_optical_telemetry(ucfg.i2c_bus, (int)info.pon_mode, ucfg.ddm_tx_offset_db, ucfg.ddm_rx_offset_db, &opt);
+	const char *init_stage = resolve_init_stage(true, &info, &ex);
+	bool pon_active = pon_driver_is_active(true, &info, init_stage);
+	read_optical_telemetry(ucfg.i2c_bus, (int)info.pon_mode, pon_active, false,
+			       ucfg.ddm_tx_offset_db, ucfg.ddm_rx_offset_db, &opt);
 	read_netdev_stat(ucfg.netdev, &pon_nd);
 	nvlan = collect_pon_vlan_stats(ucfg.netdev, vlans, 16U);
 
@@ -1108,15 +1152,21 @@ static int cmd_status_human(const char *dev_path, const char *pon_cfg_path,
 	       fac.model[0] ? fac.model : ucfg.equipment_id,
 	       fac.hw_ver[0] ? fac.hw_ver : ucfg.hw_ver,
 	       fac.sn[0] ? fac.sn : "-");
-	printf("PON Mode / State   : %s -> %s (init=%u, tx_laser=%u)\n",
+	printf("PON Mode / State   : %s -> %s (init=%u, stage=%s, tx_laser=%u)\n",
 	       zte_mode_to_str(info.pon_mode),
 	       zte_onu_state_str(info.onu_state, info.pon_mode),
-	       (unsigned int)info.initialized,
+	       pon_active ? 1U : 0U,
+	       init_stage,
 	       (unsigned int)info.tx_enabled);
-	printf("Signal / SerDes    : LOS=%u OPSD=%u PLL=%u CDR=%u SYNC=%u (%s)\n",
-	       (unsigned int)info.rx_los, (unsigned int)info.bosa_opsd,
-	       (unsigned int)info.pll_locked, (unsigned int)info.cdr_locked,
-	       (unsigned int)info.ds_synced, ex.serdes_sequence);
+	if (!pon_active) {
+		printf("Signal / SerDes    : disabled (init_stage=%s, tx_laser=%u)\n",
+		       init_stage, (unsigned int)info.tx_enabled);
+	} else {
+		printf("Signal / SerDes    : LOS=%u OPSD=%u PLL=%u CDR=%u SYNC=%u (%s)\n",
+		       (unsigned int)info.rx_los, (unsigned int)info.bosa_opsd,
+		       (unsigned int)info.pll_locked, (unsigned int)info.cdr_locked,
+		       (unsigned int)info.ds_synced, ex.serdes_sequence);
+	}
 	if (have_epon) {
 		printf("EPON LLID / Reg    : reg=%u llid_idx=%u assigned_llid=0x%04x mac=%02x:%02x:%02x:%02x:%02x:%02x\n",
 		       (unsigned int)einfo.registered,
@@ -1488,13 +1538,28 @@ static int cmd_diag_snap(const char *dev_path, const char *out_path)
 	return wr == sizeof(snap) ? 0 : 1;
 }
 
-static int cmd_ddm(const char *pon_cfg_path)
+static int cmd_ddm(const char *dev_path, const char *pon_cfg_path, bool raw_flag)
 {
 	struct zte_uci_cfg ucfg;
+	struct zte_pon_info info;
+	struct pon_sysfs_extra ex;
 	struct pon_optical_telemetry opt;
+	bool have_drv = false, pon_active = false;
+	const char *init_stage;
+	int fd, mode_hint;
 
 	(void)zte_load_uci_cfg(pon_cfg_path, "/etc/config/zte-pon", NULL, &ucfg);
-	read_optical_telemetry(ucfg.i2c_bus, zte_detect_active_pon_mode(pon_cfg_path),
+	memset(&info, 0, sizeof(info));
+	fd = open_pon_rdonly(dev_path, &info);
+	if (fd >= 0) {
+		have_drv = true;
+		close(fd);
+	}
+	load_sysfs_extra(ucfg.netdev, &ex);
+	init_stage = resolve_init_stage(have_drv, &info, &ex);
+	pon_active = pon_driver_is_active(have_drv, &info, init_stage);
+	mode_hint = have_drv ? (int)info.pon_mode : zte_detect_active_pon_mode(pon_cfg_path);
+	read_optical_telemetry(ucfg.i2c_bus, mode_hint, pon_active, raw_flag,
 			       ucfg.ddm_tx_offset_db, ucfg.ddm_rx_offset_db, &opt);
 	zte_secure_zero(&ucfg, sizeof(ucfg));
 	printf("chip=%s\ni2c_bus=%s\na2_page=%s\na2_status=%s\n",
@@ -1506,13 +1571,16 @@ static int cmd_ddm(const char *pon_cfg_path)
 	printf("calib_chip=%s\ncalib_partition=%s\ncalib_status=%s\n"
 	       "calib_source=%s\ncalib_requested_mode=%s\ncalib_mode_fallback=%u\n"
 	       "calib_bytes=%u\ncalib_busy=%u\napd_lut_head=%s\n"
+	       "calibrated=%u\nddm_valid=%u\n"
 	       "ddm_tx_offset=%.2f\nddm_rx_offset=%.2f\n",
 	       opt.calib_chip, opt.calib_part, opt.calib_status,
 	       opt.calib_source,
 	       opt.calib_req_mode[0] ? opt.calib_req_mode : "unknown",
 	       opt.calib_mode_fallback ? 1U : 0U,
 	       (unsigned int)opt.calib_bytes, opt.calib_busy ? 1U : 0U,
-	       opt.apd_lut_head, opt.ddm_tx_offset_db, opt.ddm_rx_offset_db);
+	       opt.apd_lut_head,
+	       opt.calibrated ? 1U : 0U, opt.valid_ddm ? 1U : 0U,
+	       opt.ddm_tx_offset_db, opt.ddm_rx_offset_db);
 	if (opt.valid_ddm) {
 		printf("temp_c=%.2f\nvcc_v=%.3f\ntx_bias_ma=%.2f\n"
 		       "tx_power_dbm=%.2f\nrx_power_dbm=%.2f\n"
@@ -2565,7 +2633,7 @@ static void print_usage(void)
 		"  laser <on|off> | stop    Enable or shut down BOSA TX laser\n"
 		"  omci-dump [--json|-j]    Dump last 32 OMCI PDUs from /dev/zte-pon\n"
 		"  diag-snap [out.bin]      Dump opaque binary hardware diagnostic snapshot\n"
-		"  ddm | i2c                Read Semtech GN28L96/GN28L97 optical DDM telemetry\n"
+		"  ddm [--raw] | i2c        Read BOSA optical DDM telemetry (--raw forces uncalibrated read)\n"
 		"  factory [--refresh]      Read parameter tags TAGH0201 factory identity\n"
 		"  apply-mac [--boot] [--refresh]  Apply PON MAC (+0), lan1..lanN (+1..+N), extra GE (+N+1), br-lan LA\n"
 		"  calibrate | recalibrate  Program GN28L96/GN28L97 BOSA LUTs\n"
@@ -2593,6 +2661,7 @@ int main(int argc, char **argv)
 	bool refresh_flag = false;
 	bool require_sn = false;
 	bool boot_flag = false;
+	bool raw_flag = false;
 	int i, pos = 0;
 
 	for (i = 1; i < argc; i++) {
@@ -2607,7 +2676,7 @@ int main(int argc, char **argv)
 		} else if (!strcmp(argv[i], "--boot")) {
 			boot_flag = true;
 		} else if (!strcmp(argv[i], "--raw")) {
-			/* Binary raw output is default for diag-snap */
+			raw_flag = true;
 		} else if ((!strcmp(argv[i], "-d") || !strcmp(argv[i], "--dev")) && i + 1 < argc) {
 			dev_path = argv[++i];
 		} else if ((!strcmp(argv[i], "-c") || !strcmp(argv[i], "--config")) && i + 1 < argc) {
@@ -2669,7 +2738,7 @@ int main(int argc, char **argv)
 		return cmd_diag_snap(dev_path, arg1);
 	if (!strcmp(sub, "ddm") || !strcmp(sub, "i2c") || !strcmp(sub, "optical") ||
 	    !strcmp(sub, "unlock"))
-		return cmd_ddm(pon_cfg_path);
+		return cmd_ddm(dev_path, pon_cfg_path, raw_flag);
 	if (!strcmp(sub, "factory"))
 		return cmd_factory(refresh_flag);
 	if (!strcmp(sub, "apply-mac") || !strcmp(sub, "apply_mac"))
