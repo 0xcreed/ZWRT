@@ -1339,7 +1339,7 @@ Stage 3 (0-CPU hardware WOE D-16a/b + D-21 LAN<->Wi-Fi L2 bridge offload):
 +#include "zte_woe.h"
 +
 +static bool zte_woe_en = true;
-+module_param(zte_woe_en, bool, 0644);
++module_param(zte_woe_en, bool, 0444);
 +MODULE_PARM_DESC(zte_woe_en,
 +		 "Enable ZTE ZX279132/ZX279133 0-CPU hardware WOE offload on MT7916 (default=1)");
 +
