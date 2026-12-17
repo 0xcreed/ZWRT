@@ -891,7 +891,7 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
 +#endif /* _ZX279133_WIFI_H */
 --- /dev/null
 +++ b/drivers/net/ethernet/zte/zx279133-wifi.c
-@@ -0,0 +1,3165 @@
+@@ -0,0 +1,3167 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279133 / ZX279132 unified WLAN vport & WLTBL hardware offload manager
@@ -1526,6 +1526,7 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
 +	struct net_device *wifi_ndev;
 +	unsigned int idx;
 +	unsigned int pkt_len;
++	int rc;
 +
 +	if (unlikely(!eth || vport < ZX279133_WIFI_VPORT_BASE ||
 +		     vport > ZX279133_WIFI_VPORT_MAX)) {
@@ -1586,7 +1587,8 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
 +		skb->protocol = proto;
 +	}
 +
-+	if (likely(!net_xmit_eval(dev_queue_xmit(skb)))) {
++	rc = dev_queue_xmit(skb);
++	if (likely(!net_xmit_eval(rc))) {
 +		atomic64_inc(&slot->dn_xmit_packets);
 +		atomic64_add(pkt_len, &slot->dn_xmit_bytes);
 +	} else {
