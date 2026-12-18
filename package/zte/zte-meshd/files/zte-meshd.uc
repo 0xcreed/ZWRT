@@ -1950,6 +1950,15 @@ function apply_local_wireless(profile, node_ov, is_remote_push, skip_wifi_reload
 		return;
 	}
 
+	/* Root guard: an unconfigured agent without synced credentials or bSTA
+	 * must never materialize an unencrypted default AP via any reload/loop path. */
+	if (state.role == 'agent' && profile.onboard_state != 'bound' && !length(profile.bsta_ssid || '')) {
+		state.last_wireless_sig = '';
+		if (state.pair_mode != 'agent_onboard')
+			teardown_managed_wireless();
+		return;
+	}
+
 	/* Exclude mesh0_blocked, enrolled & unrelated node overrides so room-alias/pair edits NEVER reload Wi-Fi (S2-PRE-21) */
 	const radios = state.hal.probe_radios();
 	const radio_keys = [];
@@ -2134,6 +2143,10 @@ function apply_local_wireless(profile, node_ov, is_remote_push, skip_wifi_reload
 				}
 			}
 			const use_key = (vap_enc != 'none' && length(vap_key) >= 8);
+			if (vap_enc != 'none' && !use_key) {
+				warn(`zte-meshd: skip managed AP ${ap_sec}: encryption=${vap_enc} requires >=8-char passphrase\n`);
+				continue;
+			}
 			const eff_enc = use_key ? vap_enc : 'none';
 			const nas_hex = derive_vap_bssid_hex(state.br_mac, band_idx);
 
@@ -3727,10 +3740,14 @@ function push_config_to_agents() {
 	sync_transport_config();
 
 	if (!is_ctrl) {
-		if (state.role == 'agent' && state.cfg.enabled)
-			apply_local_wireless(state.cfg, state.cfg.overrides[state.node_id], false);
-		else if (!state.cfg.enabled)
+		if (state.role == 'agent' && state.cfg.enabled) {
+			if (state.cfg.onboard_state == 'bound' || length(state.cfg.bsta_ssid || '') > 0)
+				apply_local_wireless(state.cfg, state.cfg.overrides[state.node_id], false);
+			else if (state.cfg.onboard_state == 'unconfigured' && state.pair_mode != 'agent_onboard')
+				teardown_managed_wireless();
+		} else if (!state.cfg.enabled) {
 			teardown_managed_wireless();
+		}
 		return;
 	}
 	if (!state.cfg.enabled) {
