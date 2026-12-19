@@ -565,9 +565,9 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +	0x040001cc000001c9ULL, /* 11322: st_pkt16 [h1+14] <- r57[15:0] (HIT) */
 +	0x050421c580000522ULL, /* 11323: copy r16[18:16] <- r56[24:22] (Q4) */
 +	0x0508000800000520ULL, /* 11324: ret */
-+	0x030000007ff001c9ULL, /* 11325: st_pkt16 [h1+14] <- 0x0ffe (MISS BC) */
-+	0x0508000800000520ULL, /* 11326: ret */
-+	0x0000000000000000ULL, /* 11327: pad */
++	0x030000007ff001c9ULL, /* 11325: st_pkt16 [h1+14] <- 0x0ffe (MISS BC/MC) */
++	ZFP_MOVI_INSN(16U, 16U, 3U, ZX279133_FTTR_SSCH_QID), /* 11326: r16[18:16] <- Q4 */
++	0x0508000800000520ULL, /* 11327: ret */
 +};
 +
 +static const u64 zx279133_zfp_x2g5_core_fttr_prog[ZFP_X2G5_CORE_WORDS +
