@@ -37,7 +37,7 @@ Wi-Fi-populated board device trees.
  # pci_root.c driver but don't support standard ECAM config access.
 --- /dev/null
 +++ b/drivers/pci/controller/dwc/pcie-zx279133.c
-@@ -0,0 +1,1398 @@
+@@ -0,0 +1,1403 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * PCIe Root Complex and MSI controller driver for ZTE ZX279133 / ZX279132 SoCs
@@ -616,21 +616,23 @@ Wi-Fi-populated board device trees.
 +		}
 +	}
 +
-+	if (pcie->phy_rst) {
-+		ret = reset_control_deassert(pcie->phy_rst);
-+		if (ret) {
-+			clk_disable_unprepare(pcie->ref_clk);
-+			clk_disable_unprepare(pcie->cci_aclk);
-+			clk_disable_unprepare(pcie->pclk);
-+			return ret;
-+		}
-+		usleep_range(5000, 6000);
-+	} else if (pcie->top_base) {
-+		val = readl(pcie->top_base + ZX_TOP_RESET_CTRL);
-+		if (!(val & ZX_TOP_PCIE_PHY_RSTN)) {
-+			writel(val | ZX_TOP_PCIE_PHY_RSTN,
-+			       pcie->top_base + ZX_TOP_RESET_CTRL);
++	if (!pcie->is_zx279132) {
++		if (pcie->phy_rst) {
++			ret = reset_control_deassert(pcie->phy_rst);
++			if (ret) {
++				clk_disable_unprepare(pcie->ref_clk);
++				clk_disable_unprepare(pcie->cci_aclk);
++				clk_disable_unprepare(pcie->pclk);
++				return ret;
++			}
 +			usleep_range(5000, 6000);
++		} else if (pcie->top_base) {
++			val = readl(pcie->top_base + ZX_TOP_RESET_CTRL);
++			if (!(val & ZX_TOP_PCIE_PHY_RSTN)) {
++				writel(val | ZX_TOP_PCIE_PHY_RSTN,
++				       pcie->top_base + ZX_TOP_RESET_CTRL);
++				usleep_range(5000, 6000);
++			}
 +		}
 +	}
 +
@@ -704,37 +706,20 @@ Wi-Fi-populated board device trees.
 +	 */
 +	for (attempt = 1; attempt <= 3; attempt++) {
 +		/*
-+		 * 1. Pulse all three RC reset/PERST# lines (SYSCTRL +
-+		 *    0x40/0x48/0x4c BIT(0): 20 ms low -> 20 ms high) FIRST.
++		 * Match OEM ZX279132 (g7615-cmcc @ 0x47be60..0x47c028 and
++		 * hx5-fm1pro @ 0x536ca4..0x536e6c) cold-boot sequence strictly:
++		 *   1. AXI bridge (SYSCTRL + 0x50/0x54 = 0xaa) and CCI-400
++		 *      coherency (SYSCTRL + 0x78/0x7c |= 0x00200020), skipping
++		 *      redundant writes when already set (and never touching
++		 *      shared TOPCRM + 0x10).
++		 *   2. Shared PHY reset pulse FIRST (TOPCRM + 0x60 BIT(6):
++		 *      20 ms low -> 20 ms high).
++		 *   3. All three RC reset/PERST# lines SECOND (SYSCTRL +
++		 *      0x40/0x48/0x4c BIT(0): 20 ms low -> 20 ms high) AFTER
++		 *      PHY reset is deasserted so RCs never see a PHY/pipe_pclk
++		 *      reset glitch without a subsequent RC reset.
 +		 */
 +		if (pcie->sys_base) {
-+			writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) &
-+			       ~ZX_SYS_PERST_RELEASE,
-+			       pcie->sys_base + ZX_SYS_PCIE0_PERST);
-+			writel(readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST) &
-+			       ~ZX_SYS_PERST_RELEASE,
-+			       pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
-+			writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) &
-+			       ~ZX_SYS_PERST_RELEASE,
-+			       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
-+			msleep(20);
-+
-+			writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) |
-+			       ZX_SYS_PERST_RELEASE,
-+			       pcie->sys_base + ZX_SYS_PCIE0_PERST);
-+			writel(readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST) |
-+			       ZX_SYS_PERST_RELEASE,
-+			       pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
-+			writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) |
-+			       ZX_SYS_PERST_RELEASE,
-+			       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
-+			msleep(20);
-+
-+			/*
-+			 * 2. Program AXI bridge attributes and ensure CCI-400
-+			 *    coherency bits after RC reset release; skip
-+			 *    redundant live CCI writes when already set.
-+			 */
 +			if (readl(pcie->sys_base + ZX132_SYS_AXI_CFG0) !=
 +			    ZX132_SYS_AXI_CFG_VAL)
 +				writel(ZX132_SYS_AXI_CFG_VAL,
@@ -757,12 +742,31 @@ Wi-Fi-populated board device trees.
 +			}
 +		}
 +
-+		/*
-+		 * 3. Pulse shared PCIe PHY reset (TOPCRM + 0x60 BIT(6): 100 ms
-+		 *    low -> 20 ms high, matching OEM g7615-cmcc cold-boot
-+		 *    hold time) before writing SerDes tuning registers.
-+		 */
-+		zx279133_pcie_phy_reset_pulse(pcie, 100, 20);
++		zx279133_pcie_phy_reset_pulse(pcie, 20, 20);
++
++		if (pcie->sys_base) {
++			writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) &
++			       ~ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX_SYS_PCIE0_PERST);
++			writel(readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST) &
++			       ~ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
++			writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) &
++			       ~ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
++			msleep(20);
++
++			writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) |
++			       ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX_SYS_PCIE0_PERST);
++			writel(readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST) |
++			       ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
++			writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) |
++			       ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
++			msleep(20);
++		}
 +
 +		/*
 +		 * 4. Hold PHY0 + PHY1/2 PLL and lane resets low (clear bits
@@ -1090,8 +1094,9 @@ Wi-Fi-populated board device trees.
 +		 * unmasking CSR interrupts and programming DBI/iATU.
 +		 */
 +		val = readl(pcie->csr_base + ZX_PCIE_CSR_APP_CTRL);
-+		writel(val & ~ZX_PCIE_CSR_LTSSM_EN,
-+		       pcie->csr_base + ZX_PCIE_CSR_APP_CTRL);
++		if (val & ZX_PCIE_CSR_LTSSM_EN)
++			writel(val & ~ZX_PCIE_CSR_LTSSM_EN,
++			       pcie->csr_base + ZX_PCIE_CSR_APP_CTRL);
 +
 +		/* Unmask per-RC CSR wrapper interrupt channels on cold boot */
 +		writel(1, pcie->csr_base + ZX132_PCIE_CSR_INT_EN0);
