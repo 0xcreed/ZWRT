@@ -37,7 +37,7 @@ Wi-Fi-populated board device trees.
  # pci_root.c driver but don't support standard ECAM config access.
 --- /dev/null
 +++ b/drivers/pci/controller/dwc/pcie-zx279133.c
-@@ -0,0 +1,1365 @@
+@@ -0,0 +1,1389 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * PCIe Root Complex and MSI controller driver for ZTE ZX279133 / ZX279132 SoCs
@@ -676,11 +676,12 @@ Wi-Fi-populated board device trees.
 +		usleep_range(500, 600);
 +}
 +
-+static void zx279132_pcie_serdes_init_locked(struct zx279133_pcie *pcie)
++static int zx279132_pcie_serdes_init_locked(struct zx279133_pcie *pcie)
 +{
 +	u32 val, base_val, phy3c, phy1dc = 0;
++	unsigned int attempt;
 +	size_t i;
-+	int ret;
++	int ret = -ETIMEDOUT;
 +
 +	/*
 +	 * 1. Select the 25 MHz crystal oscillator for PCIe SerDes refclk
@@ -716,86 +717,99 @@ Wi-Fi-populated board device trees.
 +		}
 +	}
 +
-+	/*
-+	 * 2. Pulse shared PCIe PHY reset (TOPCRM + 0x60 BIT(6): 10 ms low ->
-+	 *    10 ms high) before resetting individual controllers or writing
-+	 *    SerDes tuning registers.
-+	 */
-+	zx279133_pcie_phy_reset_pulse(pcie, 10, 10);
++	for (attempt = 1; attempt <= 3; attempt++) {
++		/*
++		 * 2. Pulse shared PCIe PHY reset (TOPCRM + 0x60 BIT(6): 10 ms
++		 *    low -> 10 ms high) before resetting individual controllers
++		 *    or writing SerDes tuning registers.
++		 */
++		zx279133_pcie_phy_reset_pulse(pcie, 10, 10);
 +
-+	/*
-+	 * 3. Pulse all three RC reset/PERST# lines (SYSCTRL + 0x40/0x48/0x4c
-+	 *    BIT(0): 10 ms low -> 10 ms high) so controllers exit hardware
-+	 *    reset BEFORE PHY lock, CSR reads, and DBI setup.
-+	 */
-+	if (pcie->sys_base) {
-+		writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) &
-+		       ~ZX_SYS_PERST_RELEASE,
-+		       pcie->sys_base + ZX_SYS_PCIE0_PERST);
-+		writel(readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST) &
-+		       ~ZX_SYS_PERST_RELEASE,
-+		       pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
-+		writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) &
-+		       ~ZX_SYS_PERST_RELEASE,
-+		       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
++		/*
++		 * 3. Pulse all three RC reset/PERST# lines (SYSCTRL +
++		 *    0x40/0x48/0x4c BIT(0): 10 ms low -> 10 ms high) so
++		 *    controllers exit hardware reset BEFORE PHY lock, CSR
++		 *    reads, and DBI setup.
++		 */
++		if (pcie->sys_base) {
++			writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) &
++			       ~ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX_SYS_PCIE0_PERST);
++			writel(readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST) &
++			       ~ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
++			writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) &
++			       ~ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
++			msleep(10);
++
++			writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) |
++			       ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX_SYS_PCIE0_PERST);
++			writel(readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST) |
++			       ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
++			writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) |
++			       ZX_SYS_PERST_RELEASE,
++			       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
++			msleep(10);
++		}
++
++		/*
++		 * 4. Hold PHY0 + PHY1/2 PLL and lane resets low (clear bits
++		 *    [29:19]), program the unified 46-entry SerDes calibration
++		 *    table, then release in three stages: BIT(30) ->
++		 *    BIT(30:28) -> BIT(30:19).
++		 */
++		val = readl(pcie->phy_base + 0x000) & 0xc007ffffU;
++		writel(val, pcie->phy_base + 0x000);
++		usleep_range(1000, 1500);
++
++		for (i = 0; i < ARRAY_SIZE(zx132_phy_init_seq); i++)
++			writel(zx132_phy_init_seq[i].val,
++			       pcie->phy_base + zx132_phy_init_seq[i].off);
++
++		base_val = readl(pcie->phy_base + 0x000);
++		writel(base_val | 0x40000000U, pcie->phy_base + 0x000);
++		usleep_range(1000, 1500);
++		writel(base_val | 0x70000000U, pcie->phy_base + 0x000);
++		usleep_range(2000, 2500);
++		writel(base_val | 0x7ff80000U, pcie->phy_base + 0x000);
 +		msleep(10);
 +
-+		writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) |
-+		       ZX_SYS_PERST_RELEASE,
-+		       pcie->sys_base + ZX_SYS_PCIE0_PERST);
-+		writel(readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST) |
-+		       ZX_SYS_PERST_RELEASE,
-+		       pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
-+		writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) |
-+		       ZX_SYS_PERST_RELEASE,
-+		       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
-+		msleep(10);
++		/*
++		 * 5. Poll PHY + 0x1dc BIT(6) == 1 entirely inside the PHY MMIO
++		 *    block (never probing disabled RC CSRs). Abort before any
++		 *    CSR/DBI access if PLL lock never succeeds.
++		 */
++		ret = readl_poll_timeout(pcie->phy_base + ZX132_PHY_STS12,
++					 phy1dc,
++					 !!(phy1dc & ZX132_PHY_STS12_PLL_READY),
++					 1000, 100000);
++		val = readl(pcie->phy_base + 0x000);
++		phy3c = readl(pcie->phy_base + ZX132_PHY_STS0);
++		if (!ret) {
++			dev_info(pcie->pci.dev,
++				 "ZX279132 PCIe PHY ready (phy0=0x%08x phy3c=0x%08x phy1dc=0x%08x)\n",
++				 val, phy3c, phy1dc);
++			zx279133_phy_cold_boot = true;
++			zx279133_phy_initialized = true;
++			return 0;
++		}
++
++		dev_warn(pcie->pci.dev,
++			 "ZX279132 PCIe PHY ready timeout (try %u/3, phy0=0x%08x phy3c=0x%08x phy1dc=0x%08x)\n",
++			 attempt, val, phy3c, phy1dc);
++		if (attempt < 3)
++			msleep(20);
 +	}
 +
-+	/*
-+	 * 4. Hold PHY0 + PHY1/2 PLL and lane resets low (clear bits [29:19]),
-+	 *    program the unified 46-entry SerDes calibration table, then
-+	 *    release in three stages: BIT(30) -> BIT(30:28) -> BIT(30:19).
-+	 */
-+	val = readl(pcie->phy_base + 0x000) & 0xc007ffffU;
-+	writel(val, pcie->phy_base + 0x000);
-+	usleep_range(1000, 1500);
-+
-+	for (i = 0; i < ARRAY_SIZE(zx132_phy_init_seq); i++)
-+		writel(zx132_phy_init_seq[i].val,
-+		       pcie->phy_base + zx132_phy_init_seq[i].off);
-+
-+	base_val = readl(pcie->phy_base + 0x000);
-+	writel(base_val | 0x40000000U, pcie->phy_base + 0x000);
-+	usleep_range(1000, 1500);
-+	writel(base_val | 0x70000000U, pcie->phy_base + 0x000);
-+	usleep_range(2000, 2500);
-+	writel(base_val | 0x7ff80000U, pcie->phy_base + 0x000);
-+	msleep(10);
-+
-+	/*
-+	 * 5. Poll PHY + 0x1dc BIT(6) == 1 entirely inside the PHY MMIO block
-+	 *    (never probing disabled RC CSRs).
-+	 */
-+	ret = readl_poll_timeout(pcie->phy_base + ZX132_PHY_STS12, phy1dc,
-+				 !!(phy1dc & ZX132_PHY_STS12_PLL_READY),
-+				 1000, 50000);
-+	val = readl(pcie->phy_base + 0x000);
-+	phy3c = readl(pcie->phy_base + ZX132_PHY_STS0);
-+	if (ret)
-+		dev_warn(pcie->pci.dev,
-+			 "ZX279132 PCIe PHY ready timeout (phy0=0x%08x phy3c=0x%08x phy1dc=0x%08x)\n",
-+			 val, phy3c, phy1dc);
-+	else
-+		dev_info(pcie->pci.dev,
-+			 "ZX279132 PCIe PHY ready (phy0=0x%08x phy3c=0x%08x phy1dc=0x%08x)\n",
-+			 val, phy3c, phy1dc);
-+
-+	zx279133_phy_cold_boot = true;
-+	zx279133_phy_initialized = true;
++	dev_err(pcie->pci.dev,
++		"ZX279132 PCIe PHY PLL failed to lock; aborting before CSR/DBI access\n");
++	return ret;
 +}
 +
-+static void zx279133_pcie_serdes_init_once(struct zx279133_pcie *pcie)
++static int zx279133_pcie_serdes_init_once(struct zx279133_pcie *pcie)
 +{
 +	const struct zx_serdes_reg *tbl;
 +	size_t tbl_len, i;
@@ -804,12 +818,10 @@ Wi-Fi-populated board device trees.
 +
 +	guard(mutex)(&zx279133_phy_mutex);
 +	if (zx279133_phy_initialized)
-+		return;
++		return 0;
 +
-+	if (pcie->is_zx279132) {
-+		zx279132_pcie_serdes_init_locked(pcie);
-+		return;
-+	}
++	if (pcie->is_zx279132)
++		return zx279132_pcie_serdes_init_locked(pcie);
 +
 +	/*
 +	 * OEM zx133_pcie_controller_setup() (0xffffffc0103ebb28..0x103ec464):
@@ -868,6 +880,7 @@ Wi-Fi-populated board device trees.
 +
 +	zx279133_phy_cold_boot = true;
 +	zx279133_phy_initialized = true;
++	return 0;
 +}
 +
 +static void zx279133_pcie_program_msi_hw(struct zx279133_pcie *pcie)
@@ -1057,9 +1070,20 @@ Wi-Fi-populated board device trees.
 +	if (ret)
 +		return ret;
 +
-+	zx279133_pcie_serdes_init_once(pcie);
++	ret = zx279133_pcie_serdes_init_once(pcie);
++	if (ret)
++		return ret;
 +
 +	if (pcie->is_zx279132) {
++		/*
++		 * Stop any stale LTSSM state left across warm resets now that
++		 * shared PHY PLL is locked and RC resets are released, before
++		 * unmasking CSR interrupts and programming DBI/iATU.
++		 */
++		val = readl(pcie->csr_base + ZX_PCIE_CSR_APP_CTRL);
++		writel(val & ~ZX_PCIE_CSR_LTSSM_EN,
++		       pcie->csr_base + ZX_PCIE_CSR_APP_CTRL);
++
 +		/* Unmask per-RC CSR wrapper interrupt channels on cold boot */
 +		writel(1, pcie->csr_base + ZX132_PCIE_CSR_INT_EN0);
 +		writel(1, pcie->csr_base + ZX132_PCIE_CSR_INT_EN1);
