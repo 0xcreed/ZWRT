@@ -2911,15 +2911,19 @@ zte_gpon.ko and np.ko:
  	return 0;
  }
  
-@@ -8292,6 +9543,7 @@
+@@ -8290,8 +9541,10 @@
+ {
+ 	struct zx279133_pon *pon = platform_get_drvdata(pdev);
  
- 	if (pon)
+-	if (pon)
++	if (pon) {
  		zx279133_pon_quiesce(pon);
 +		zx279133_pon_release_xgpon_apd(pon);
++	}
  }
  
  static void zx279133_pon_remove(struct platform_device *pdev)
-@@ -8302,6 +9554,7 @@
+@@ -8302,6 +9555,7 @@
  		return;
  
  	zx279133_pon_quiesce(pon);
@@ -2927,7 +2931,7 @@ zte_gpon.ko and np.ko:
  	if (pon->misc_registered) {
  		misc_deregister(&pon->miscdev);
  		pon->misc_registered = false;
-@@ -8344,6 +9597,7 @@
+@@ -8344,6 +9598,7 @@
  		pon->wq = NULL;
  	}
  
