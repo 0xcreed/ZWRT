@@ -37,7 +37,7 @@ Wi-Fi-populated board device trees.
  # pci_root.c driver but don't support standard ECAM config access.
 --- /dev/null
 +++ b/drivers/pci/controller/dwc/pcie-zx279133.c
-@@ -0,0 +1,1389 @@
+@@ -0,0 +1,1398 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * PCIe Root Complex and MSI controller driver for ZTE ZX279133 / ZX279132 SoCs
@@ -684,52 +684,28 @@ Wi-Fi-populated board device trees.
 +	int ret = -ETIMEDOUT;
 +
 +	/*
-+	 * 1. Select the 25 MHz crystal oscillator for PCIe SerDes refclk
-+	 *    (TOPCRM + 0x10 BIT(0) = 0), program PCIe AXI bridge attributes
-+	 *    (SYSCTRL + 0x50/0x54 = 0xaa), and enable CCI-400 coherency
-+	 *    (SYSCTRL + 0x78/0x7c |= 0x00200020) when dma-coherent is active
-+	 *    (omitted by third-party U-Boot builds such as Syzygy M6).
++	 * Follow OEM g7615-cmcc / hx5-fm1pro cold-boot ordering:
++	 *   1. Release all three RC reset/PERST# lines (SYSCTRL +
++	 *      0x40/0x48/0x4c BIT(0): 0 -> 20 ms -> 1 -> 20 ms) FIRST so
++	 *      controllers exit cold POR reset before SYSCTRL AXI/CCI setup.
++	 *   2. Program PCIe AXI bridge attributes (SYSCTRL + 0x50/0x54 = 0xaa)
++	 *      and conditionally enable CCI-400 coherency (SYSCTRL + 0x78/0x7c
++	 *      |= 0x00200020) only if not already set by stage-1 U-Boot.
++	 *      Never write TOPCRM + 0x10 nakedly outside CCF (neither OEM
++	 *      kernel touches it).
++	 *   3. Pulse shared PCIe PHY reset (TOPCRM + 0x60 BIT(6)) with an
++	 *      OEM-grade 100 ms cold-boot low hold before SerDes calibration.
 +	 *
-+	 *    Access-order redline: NEVER read/write PCIe CSR (0x15200000/2000/
-+	 *    4000) or DBI before BOTH TOPCRM + 0x60 BIT(6) and SYSCTRL +
-+	 *    0x40/0x48/0x4c BIT(0) have been released and the shared PHY PLL
-+	 *    has locked; premature CSR/DBI accesses stall the AXI bus on cold
-+	 *    boot.
++	 * Access-order redline: NEVER read/write PCIe CSR (0x15200000/2000/
++	 * 4000) or DBI before BOTH SYSCTRL + 0x40/0x48/0x4c BIT(0) and
++	 * TOPCRM + 0x60 BIT(6) have been released and the shared PHY PLL
++	 * has locked; premature CSR/DBI accesses stall the AXI bus on cold
++	 * boot.
 +	 */
-+	if (pcie->top_base) {
-+		val = readl(pcie->top_base + ZX_TOP_PCIE_REF_MUX);
-+		if (val & ZX_TOP_PCIE_REF_MUX_PLL)
-+			writel(val & ~ZX_TOP_PCIE_REF_MUX_PLL,
-+			       pcie->top_base + ZX_TOP_PCIE_REF_MUX);
-+	}
-+	if (pcie->sys_base) {
-+		writel(ZX132_SYS_AXI_CFG_VAL,
-+		       pcie->sys_base + ZX132_SYS_AXI_CFG0);
-+		writel(ZX132_SYS_AXI_CFG_VAL,
-+		       pcie->sys_base + ZX132_SYS_AXI_CFG1);
-+		if (of_dma_is_coherent(pcie->pci.dev->of_node)) {
-+			val = readl(pcie->sys_base + ZX132_SYS_CCI_COH0);
-+			writel(val | ZX132_SYS_CCI_COH_ENABLE,
-+			       pcie->sys_base + ZX132_SYS_CCI_COH0);
-+			val = readl(pcie->sys_base + ZX132_SYS_CCI_COH1);
-+			writel(val | ZX132_SYS_CCI_COH_ENABLE,
-+			       pcie->sys_base + ZX132_SYS_CCI_COH1);
-+		}
-+	}
-+
 +	for (attempt = 1; attempt <= 3; attempt++) {
 +		/*
-+		 * 2. Pulse shared PCIe PHY reset (TOPCRM + 0x60 BIT(6): 10 ms
-+		 *    low -> 10 ms high) before resetting individual controllers
-+		 *    or writing SerDes tuning registers.
-+		 */
-+		zx279133_pcie_phy_reset_pulse(pcie, 10, 10);
-+
-+		/*
-+		 * 3. Pulse all three RC reset/PERST# lines (SYSCTRL +
-+		 *    0x40/0x48/0x4c BIT(0): 10 ms low -> 10 ms high) so
-+		 *    controllers exit hardware reset BEFORE PHY lock, CSR
-+		 *    reads, and DBI setup.
++		 * 1. Pulse all three RC reset/PERST# lines (SYSCTRL +
++		 *    0x40/0x48/0x4c BIT(0): 20 ms low -> 20 ms high) FIRST.
 +		 */
 +		if (pcie->sys_base) {
 +			writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) &
@@ -741,7 +717,7 @@ Wi-Fi-populated board device trees.
 +			writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) &
 +			       ~ZX_SYS_PERST_RELEASE,
 +			       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
-+			msleep(10);
++			msleep(20);
 +
 +			writel(readl(pcie->sys_base + ZX_SYS_PCIE0_PERST) |
 +			       ZX_SYS_PERST_RELEASE,
@@ -752,8 +728,41 @@ Wi-Fi-populated board device trees.
 +			writel(readl(pcie->sys_base + ZX132_SYS_PCIE1_PERST) |
 +			       ZX_SYS_PERST_RELEASE,
 +			       pcie->sys_base + ZX132_SYS_PCIE1_PERST);
-+			msleep(10);
++			msleep(20);
++
++			/*
++			 * 2. Program AXI bridge attributes and ensure CCI-400
++			 *    coherency bits after RC reset release; skip
++			 *    redundant live CCI writes when already set.
++			 */
++			if (readl(pcie->sys_base + ZX132_SYS_AXI_CFG0) !=
++			    ZX132_SYS_AXI_CFG_VAL)
++				writel(ZX132_SYS_AXI_CFG_VAL,
++				       pcie->sys_base + ZX132_SYS_AXI_CFG0);
++			if (readl(pcie->sys_base + ZX132_SYS_AXI_CFG1) !=
++			    ZX132_SYS_AXI_CFG_VAL)
++				writel(ZX132_SYS_AXI_CFG_VAL,
++				       pcie->sys_base + ZX132_SYS_AXI_CFG1);
++			if (of_dma_is_coherent(pcie->pci.dev->of_node)) {
++				val = readl(pcie->sys_base + ZX132_SYS_CCI_COH0);
++				if ((val & ZX132_SYS_CCI_COH_ENABLE) !=
++				    ZX132_SYS_CCI_COH_ENABLE)
++					writel(val | ZX132_SYS_CCI_COH_ENABLE,
++					       pcie->sys_base + ZX132_SYS_CCI_COH0);
++				val = readl(pcie->sys_base + ZX132_SYS_CCI_COH1);
++				if ((val & ZX132_SYS_CCI_COH_ENABLE) !=
++				    ZX132_SYS_CCI_COH_ENABLE)
++					writel(val | ZX132_SYS_CCI_COH_ENABLE,
++					       pcie->sys_base + ZX132_SYS_CCI_COH1);
++			}
 +		}
++
++		/*
++		 * 3. Pulse shared PCIe PHY reset (TOPCRM + 0x60 BIT(6): 100 ms
++		 *    low -> 20 ms high, matching OEM g7615-cmcc cold-boot
++		 *    hold time) before writing SerDes tuning registers.
++		 */
++		zx279133_pcie_phy_reset_pulse(pcie, 100, 20);
 +
 +		/*
 +		 * 4. Hold PHY0 + PHY1/2 PLL and lane resets low (clear bits
