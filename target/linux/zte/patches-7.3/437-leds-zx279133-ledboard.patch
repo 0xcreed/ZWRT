@@ -46,7 +46,7 @@ the user-space LED state machine can drive the factory scenes.
  obj-$(CONFIG_LEDS_CLASS_FLASH)		+= flash/
 --- /dev/null
 +++ b/drivers/leds/leds-zx279133-ledboard.c
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,290 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279133 / SR7420 front-panel RGB LED MCU (Puya PY32F030)
