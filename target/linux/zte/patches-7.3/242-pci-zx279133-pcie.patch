@@ -1431,3 +1431,62 @@ Wi-Fi-populated board device trees.
 +	return 0;
 +}
 +device_initcall(zx279133_pcie_init);
+--- a/drivers/pci/quirks.c
++++ b/drivers/pci/quirks.c
+@@ -30,6 +30,7 @@
+ #include <linux/ktime.h>
+ #include <linux/mm.h>
+ #include <linux/nvme.h>
++#include <linux/of.h>
+ #include <linux/platform_data/x86/apple.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/sizes.h>
+@@ -1358,6 +1359,48 @@
+ 	dev->no_bw_notif = 1;
+ }
+ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, 0x2e21, quirk_p45_bw_notifications);
++
++/*
++ * The MT7916 can assert the root port's legacy INTx while its driver is
++ * initializing, even with PCI_COMMAND_INTX_DISABLE set.  On ZX279133 boards
++ * that opt in via "zte,mt7916-disable-intx" on the PCIe host node, suppress
++ * the shared native PME/AER/bw notification services and disable endpoint
++ * INTx so a stray INTx cannot take out the shared root-port IRQ.
++ */
++static void quirk_mt7916_disable_intx(struct pci_dev *dev)
++{
++	struct pci_dev *root = dev->bus->self;
++	struct pci_host_bridge *host;
++	struct device_node *np;
++	u16 command;
++
++	if (!root || root->vendor != 0x1cf2 || root->device != 0x2205)
++		return;
++
++	host = pci_find_host_bridge(root->bus);
++	if (!host)
++		return;
++
++	np = dev_of_node(&host->dev);
++	if (!np && host->dev.parent)
++		np = dev_of_node(host->dev.parent);
++	if (!np || !of_property_read_bool(np, "zte,mt7916-disable-intx"))
++		return;
++
++	root->no_bw_notif = 1;
++	host->native_aer = 0;
++	host->native_pme = 0;
++
++	if (pci_read_config_word(dev, PCI_COMMAND, &command) != PCIBIOS_SUCCESSFUL)
++		return;
++	if (command & PCI_COMMAND_INTX_DISABLE)
++		return;
++
++	pci_write_config_word(dev, PCI_COMMAND,
++			      command | PCI_COMMAND_INTX_DISABLE);
++}
++DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_MEDIATEK, 0x7906,
++			 quirk_mt7916_disable_intx);
+ 
+ /*
+  * Common misconfiguration of the MediaGX/Geode PCI master that will reduce
