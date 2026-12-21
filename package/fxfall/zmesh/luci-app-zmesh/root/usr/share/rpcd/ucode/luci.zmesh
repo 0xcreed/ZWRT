@@ -74,10 +74,11 @@ function list_hostapd_objects() {
 	const b = bus();
 	if (!b)
 		return [];
-	const objs = b.list('hostapd.*') || [];
+	/* ucode ubus.list() with no args returns object name array; passing a pattern returns signature dicts */
+	const objs = b.list() || [];
 	const out = [];
 	for (let o in objs) {
-		if (match('' + o, /^hostapd\.[A-Za-z0-9_.-]{1,32}$/))
+		if (type(o) == 'string' && match(o, /^hostapd\.[A-Za-z0-9_.-]{1,32}$/))
 			push(out, o);
 	}
 	return out;
@@ -993,6 +994,14 @@ function read_local_wireless(net_maps, g, client_meta, acl_mode, acl_set) {
 	let has_5gh = false;
 	let primary_driver = 'nl80211';
 
+	const uci_dev_by_band = {};
+	uci.foreach('wireless', 'wifi-device', (s) => {
+		const sb = lc(s.band || '');
+		const bk = (sb == '6g') ? '6g' : ((sb == '5g' || sb == '5gh') ? '5g' : '2g');
+		if (!uci_dev_by_band[bk])
+			uci_dev_by_band[bk] = s;
+	});
+
 	const hap_objs = list_hostapd_objects();
 	for (let obj in hap_objs) {
 		const ifname = substr(obj, 8);
@@ -1001,11 +1010,34 @@ function read_local_wireless(net_maps, g, client_meta, acl_mode, acl_set) {
 			continue;
 		const freq = +(st.freq || 0);
 		const band = (freq >= 5900) ? '6G' : ((freq >= 4900) ? '5G' : '2.4G');
+		const band_key = (band == '6G') ? '6g' : ((band == '5G') ? '5g' : '2g');
+		const udev = uci_dev_by_band[band_key] || {};
 		const bssid = lc(st.bssid || trim_file(`/sys/class/net/${ifname}/address`));
 		const ruid = lc(trim_file(`/sys/class/net/${ifname}/phy80211/macaddress`) || bssid);
 		const ssid = st.ssid || '';
 		const ch = +(st.channel || 0);
-		const bw = +(st.vht_oper_chwidth == 2 ? 160 : (st.vht_oper_chwidth == 1 ? 80 : 40));
+		const op_cls = +(st.op_class || 0);
+		let bw = 0;
+		if (op_cls == 134)
+			bw = 320;
+		else if (op_cls == 129 || op_cls == 130 || op_cls == 133)
+			bw = 160;
+		else if (op_cls == 128 || op_cls == 132)
+			bw = 80;
+		else if (op_cls in [ 83, 84, 116, 117, 119, 120, 122, 123, 126, 127 ])
+			bw = 40;
+		else if (op_cls in [ 81, 115, 118, 121, 124, 125, 131 ])
+			bw = 20;
+		else if (st.vht_oper_chwidth != null)
+			bw = +(st.vht_oper_chwidth == 2 ? 160 : (st.vht_oper_chwidth == 1 ? 80 : 40));
+		else {
+			const hm_m = match('' + (udev.htmode || ''), /(320|160|80|40|20)/);
+			bw = hm_m ? +hm_m[1] : (band_key == '2g' ? 20 : 80);
+		}
+		const htmode_str = trim('' + (udev.htmode || '')) ||
+			(bw >= 320 ? 'EHT320' : (bw >= 160 ? 'HE160' : (bw >= 80 ? 'HE80' : (bw >= 40 ? 'HE40' : 'HE20'))));
+		const txpwr = +(udev.txpower || 0) || 20;
+		const util_pct = (st.airtime?.utilization != null) ? +st.airtime.utilization : 0;
 		const drv = detect_wifi_driver(ifname);
 		if (primary_driver == 'nl80211' && drv != 'nl80211')
 			primary_driver = drv;
@@ -1017,7 +1049,6 @@ function read_local_wireless(net_maps, g, client_meta, acl_mode, acl_set) {
 				if (ch >= 100 || freq >= 5470)
 					has_5gh = true;
 			}
-			const band_key = (band == '6G') ? '6g' : ((band == '5G') ? '5g' : '2g');
 			const subband_key = (band_key == '5g' && (ch >= 100 || freq >= 5470)) ? '5gh' : band_key;
 			push(radios, {
 				ruid: ruid,
@@ -1028,11 +1059,11 @@ function read_local_wireless(net_maps, g, client_meta, acl_mode, acl_set) {
 				subband: subband_key,
 				channel: ch,
 				bw_mhz: bw,
-				htmode: (bw >= 160 ? 'HE160' : (bw >= 80 ? 'HE80' : 'HT40')),
-				txpower: 20,
+				htmode: htmode_str,
+				txpower: txpwr,
 				power_level: '',
 				txpower_label: '',
-				chan_util_pct: 0,
+				chan_util_pct: util_pct,
 				disabled: st.disabled ? true : false,
 				ssid: ssid,
 				supports_wds: true,
@@ -1054,8 +1085,18 @@ function read_local_wireless(net_maps, g, client_meta, acl_mode, acl_set) {
 		const cl = call_hostapd(obj, 'get_clients');
 		if (type(cl?.clients) == 'object') {
 			for (let mac, info in cl.clients) {
+				if (type(info) != 'object' || info.assoc === false)
+					continue;
 				const lmac = lc(mac);
 				const cm = client_meta[lmac] || {};
+				const wifi_gen = info.eht ? 7 : (info.he ? 6 : (info.vht ? 5 : (info.ht ? 4 : 0)));
+				const phy_mode = (wifi_gen == 7) ? '11be' : ((wifi_gen == 6) ? '11ax' : ((wifi_gen == 5) ? '11ac' : ((wifi_gen == 4) ? '11n' : '')));
+				/* OpenWrt hostapd ubus rate.{tx,rx} is in 10 bps units (100000 == 1 Mbps); fallback kbps if <100000 */
+				const raw_tx = +(info.rate?.tx || 0);
+				const raw_rx = +(info.rate?.rx || 0);
+				const tx_mbps = raw_tx >= 100000 ? int((raw_tx + 50000) / 100000) : (raw_tx > 0 ? int((raw_tx + 500) / 1000) : null);
+				const rx_mbps = raw_rx >= 100000 ? int((raw_rx + 50000) / 100000) : (raw_rx > 0 ? int((raw_rx + 500) / 1000) : null);
+				const sig_v = (info.signal != null && +info.signal < 0) ? +info.signal : null;
 				push(wifi_clients, {
 					mac: lmac,
 					ip: net_maps.ip_by_mac[lmac] || '',
@@ -1070,11 +1111,13 @@ function read_local_wireless(net_maps, g, client_meta, acl_mode, acl_set) {
 					ifname: ifname,
 					bssid: bssid,
 					ssid: ssid,
-					signal: +(info.signal || -65),
-					tx_mbps: +(info.rate?.tx ? int(info.rate.tx / 1000) : 0),
-					rx_mbps: +(info.rate?.rx ? int(info.rate.rx / 1000) : 0),
-					kv_11k: !!(info.rrm && info.rrm[0]),
-					kv_11v: !!(info.extended_capabilities && length(info.extended_capabilities) > 2),
+					phy_mode: phy_mode,
+					wifi_gen: wifi_gen,
+					signal: sig_v,
+					tx_mbps: tx_mbps,
+					rx_mbps: rx_mbps,
+					kv_11k: !!(info.rrm && +info.rrm[0] > 0),
+					kv_11v: !!(info.extended_capabilities && length(info.extended_capabilities) > 2 && ((+info.extended_capabilities[2] & 0x08) != 0)),
 					online_sec: +(info.connected_time || 0)
 				});
 			}
@@ -1435,8 +1478,10 @@ function build_topology_nodes(uci, g, live_status, raw_nodes, acl_mode, acl_list
 	const known_macs = {};
 
 	const ctrl_clients = [];
+	const ctrl_wifi_macs = {};
 	for (let c in wifi_info.wifi_clients) {
 		known_macs[c.mac] = true;
+		ctrl_wifi_macs[c.mac] = true;
 		push(ctrl_clients, c);
 	}
 
@@ -1472,7 +1517,7 @@ function build_topology_nodes(uci, g, live_status, raw_nodes, acl_mode, acl_list
 		const r_clients = [];
 		for (let rc in (type(r.clients) == 'array' ? r.clients : [])) {
 			const cm_mac = lc(trim('' + (rc.mac || '')));
-			if (!valid_mac(cm_mac) || mesh_macs[cm_mac])
+			if (!valid_mac(cm_mac) || mesh_macs[cm_mac] || ctrl_wifi_macs[cm_mac])
 				continue;
 			known_macs[cm_mac] = true;
 			const cm = client_meta[cm_mac] || {};
