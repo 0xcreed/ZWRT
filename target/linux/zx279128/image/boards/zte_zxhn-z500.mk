@@ -39,6 +39,7 @@ define Device/zte_zxhn-z500
 	wpad-basic-mbedtls \
 	nand-utils \
 	ubi-utils
-  IMAGES :=
+  IMAGES := sysupgrade.bin
+  IMAGE/sysupgrade.bin := zx279128-sysupgrade | append-metadata
 endef
 TARGET_DEVICES += zte_zxhn-z500
