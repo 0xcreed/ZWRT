@@ -148,6 +148,7 @@ struct zmeshd_state {
 	uint16_t                   mid_seq;
 	struct zmesh_cmdu_reasm    reasm[ZMESH_REASM_SLOTS];
 	uint8_t                    tx_frag_buf[4096];
+	uint8_t                    topo_resp_tlvs[4096];
 	struct zmesh_nr_entry_ir   nr_scratch[ZMESH_MAX_NR_ENTRIES];
 	uint32_t                   last_topo_nr_sig;
 	uint64_t                   nr_dirty_since_ms;
@@ -3239,14 +3240,18 @@ static zmesh_err_t process_rx_cmdu(struct zmeshd_state *st,
 							 txbuf, txlen);
 			}
 		} else if (hdr.msg_type == ZMESH_CMDU_TOPO_QUERY) {
+			/* host_send_cmdu_frag() uses st->tx_frag_buf as its frame
+			 * buffer, so build the TLV template in st->topo_resp_tlvs
+			 * (kept in zmeshd_state rather than stack to stay under
+			 * -Wframe-larger-than=1536) to avoid memcpy() overlap. */
 			if (zmesh_1905_build_ctrl_topo_resp_tlvs(
-					txbuf, sizeof(st->tx_frag_buf), &txlen,
+					st->topo_resp_tlvs, sizeof(st->topo_resp_tlvs), &txlen,
 					st->net.local_mac,
 					st->local_hapd.radios, st->local_hapd.radio_count,
 					st->local_hapd.clients, st->local_hapd.client_count,
 					has_ext ? &ext : NULL) == ZMESH_OK) {
 				(void)host_send_cmdu_frag(st, src_mac, ZMESH_CMDU_TOPO_RESPONSE,
-							  hdr.mid, 0U, txbuf, txlen);
+							  hdr.mid, 0U, st->topo_resp_tlvs, txlen);
 			}
 		}
 #ifndef ZMESH_NO_WSC
