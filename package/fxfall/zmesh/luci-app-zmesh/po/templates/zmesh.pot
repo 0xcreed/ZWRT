@@ -1891,3 +1891,15 @@ msgstr ""
 
 msgid "Allow this FTTR node to join an upstream ZWRT FTTR Master while serving downstream sub-ONTs (enables bridge STP loop protection)"
 msgstr ""
+
+msgid "Wi-Fi Hardware WOE Offload (mt7915e)"
+msgstr ""
+
+msgid "Enable mt7915e NPU zero-CPU Wi-Fi offload (changes take effect after reboot)"
+msgstr ""
+
+msgid "NPU zero-CPU Wi-Fi offload (pending reboot to apply change)"
+msgstr ""
+
+msgid "Settings saved. Reboot required for mt7915e WOE offload change to take effect."
+msgstr ""

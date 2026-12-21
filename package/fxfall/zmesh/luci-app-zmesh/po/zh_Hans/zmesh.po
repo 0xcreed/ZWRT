@@ -1995,3 +1995,15 @@ msgstr "FTTR 光口级联（菊花链）"
 
 msgid "Allow this FTTR node to join an upstream ZWRT FTTR Master while serving downstream sub-ONTs (enables bridge STP loop protection)"
 msgstr "允许本 FTTR 设备在接入上级 ZWRT 主光猫的同时下挂子光猫（自动开启网桥 STP 防环保护）"
+
+msgid "Wi-Fi Hardware WOE Offload (mt7915e)"
+msgstr "Wi-Fi 硬件 WOE 卸载 (mt7915e)"
+
+msgid "Enable mt7915e NPU zero-CPU Wi-Fi offload (changes take effect after reboot)"
+msgstr "启用 mt7915e NPU 零 CPU 无线硬件卸载（修改后需重启生效，与 NPU 漫游快速刷表独立控制）"
+
+msgid "NPU zero-CPU Wi-Fi offload (pending reboot to apply change)"
+msgstr "NPU 零 CPU 无线硬件卸载（已修改，待重启生效）"
+
+msgid "Settings saved. Reboot required for mt7915e WOE offload change to take effect."
+msgstr "高级配置已保存。mt7915e WOE 硬件卸载开关变更需重启后生效。"
