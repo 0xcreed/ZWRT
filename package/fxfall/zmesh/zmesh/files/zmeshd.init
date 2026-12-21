@@ -146,11 +146,25 @@ seed_enroll_file() {
 	rm -f "${tmp}.in"
 }
 
+restore_local_wifi_if_disabled() {
+	local en slave rl
+	en="$(uci -q get zmesh.global.enabled 2>/dev/null || echo 1)"
+	slave="$(uci -q get zmesh.global.fttr_slave 2>/dev/null || echo 0)"
+	rl="$(uci -q get zmesh.global.role 2>/dev/null || echo controller)"
+	if [ "$en" = "0" ] && [ "$slave" != "1" ] && [ "$rl" != "agent" ] && \
+	   [ -x /usr/libexec/zmesh/sync-local-wifi ]; then
+		/usr/libexec/zmesh/sync-local-wifi --restore >/dev/null 2>&1 || true
+	fi
+}
+
 start_service() {
 	local enabled fttr_slave role bridge ssid psk enc udp_port mod_dir profile_dir hook_dir ubus_user ubus_pass
 	config_load zmesh
 	config_get_bool enabled global enabled 1
-	[ "$enabled" -eq 1 ] || return 0
+	if [ "$enabled" -ne 1 ]; then
+		restore_local_wifi_if_disabled
+		return 0
+	fi
 	config_get_bool fttr_slave global fttr_slave 0
 	[ "$fttr_slave" -eq 1 ] && return 0
 	[ "$(uci -q get prplmesh.config.enabled 2>/dev/null || echo 0)" = "1" ] && return 0
@@ -196,6 +210,10 @@ start_service() {
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance
+}
+
+stop_service() {
+	restore_local_wifi_if_disabled
 }
 
 reload_service() {
