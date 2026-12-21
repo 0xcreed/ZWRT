@@ -1,6 +1,6 @@
 # ZWRT（v4.0 / `ZFP V4.0` `next` 主线）新机型适配与 Pull Request 提交标准规范
 
-🌐 **语言 / Language**：**简体中文** | [English](new-device-and-pr-guide.en.md) · 🏠 [返回主 README](../../README.md) · 📚 [文档中心](../README.md)
+**简体中文** | [English](new-device-and-pr-guide.en.md) · [返回项目首页](../../README.md) · [文档目录](../README.md)
 
 本文档定义向 ZWRT `next` 主线（**ZWRT v4.0**，Linux `7.3.9` + 四分区 `ZFP V4.0` 三层全栈硬件加速与双 SoC 微码平权架构 + 7 包域解耦用户态 + `ZX279131` 独立架构扩展）提交 **新机型适配、驱动修复、用户态工具与 LuCI 插件 Pull Request（PR）** 的统一工程标准与验收门禁。
 
