@@ -28,55 +28,57 @@ This directory covers **UART-TTL safety precautions, the five bootloader/partiti
 
 ## 2. 30-Board Flashing Index
 
+> Status badges: <kbd>🟢 Verified</kbd> (11) · <kbd>🟡 Partial</kbd> (5) · <kbd>🔵 Testing</kbd> (7) · <kbd>🧪 RAM-only</kbd> (7)
+
 ### 2.1 Ethernet & Wi-Fi 7 Routers (3 Boards, No Fiber Port)
 
 | Model | Target Profile | Status | Flash / Boot Scheme | Default Artifacts | Guide |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **ZTE ZXSLC SR1010** | `zte_zxslc-sr1010` | **Verified** | Vendor dual-slot (`41M×2` + `Plugin/.owrt`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sr1010.md](ttl-flash-sr1010.md) |
-| **ZTE ZXSLC SR1010 Max** | `zte_zxslc-sr1010-max` | **Verified** | Merged single-slot (`16M kernel + 106M ubi`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sr1010.md](ttl-flash-sr1010.md) |
-| **ZTE ZXSLC SR7420** *(BE7200 MAX)* | `zte_zxslc-sr7420` | **Partial** | Vendor dual-slot (`80M×2` + `Plugin/.owrt`, Slot A stock fallback) | `sysupgrade.bin` (with external blobs) | [ttl-flash-sr7420.md](ttl-flash-sr7420.md) · [Notes](sr7420.md) |
+| **ZTE ZXSLC SR1010** | `zte_zxslc-sr1010` | <kbd>🟢 Verified</kbd> | Vendor dual-slot (`41M×2` + `Plugin/.owrt`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sr1010.md](ttl-flash-sr1010.md) |
+| **ZTE ZXSLC SR1010 Max** | `zte_zxslc-sr1010-max` | <kbd>🟢 Verified</kbd> | Merged single-slot (`16M kernel + 106M ubi`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sr1010.md](ttl-flash-sr1010.md) |
+| **ZTE ZXSLC SR7420** *(BE7200 MAX)* | `zte_zxslc-sr7420` | <kbd>🟡 Partial</kbd> | Vendor dual-slot (`80M×2` + `Plugin/.owrt`, Slot A stock fallback) | `sysupgrade.bin` (with external blobs) | [ttl-flash-sr7420.md](ttl-flash-sr7420.md) · [Notes](sr7420.md) |
 
 ### 2.2 Wired 10G PON ONUs (10 Boards, No Wi-Fi)
 
 | Model | Target Profile | Status | Flash / Boot Scheme | Default Artifacts | Guide |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **STAR SG350H** *(SG351 / SG350 v1.1)* | `star_sg350h` | **Verified** | `zxboot-ubi` zero-env (`32M + 211M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sg350h.md](ttl-flash-sg350h.md) |
-| **CMDC HX5-9saLite** *(OEM F627 V6.0)* | `cmdc_hx5-9salite` | **Verified** | `zxboot-ubi` zero-env (`32M + 211M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-hx5-9salite.md](ttl-flash-hx5-9salite.md) |
-| **Skyworth SK-D840N** *(CMCC `vid=5`)* | `skyworth_sk-d840n` | **Verified** | `zxboot-ubi` zero-env (`32M + 196M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sk-d840n.md](ttl-flash-sk-d840n.md) |
-| **Skyworth SK-D841N** *(CMCC w/ POTS)* | `skyworth_sk-d841n` | **Testing** | `zxboot-ubi` zero-env (`32M @0x200000 + 196M UBI`) | `sysupgrade.bin` + `initramfs.itb` | Sister flow: [ttl-flash-sk-d840n.md](ttl-flash-sk-d840n.md) (check slot offset) |
-| **ZTE ZXHN F7005MV3** *(CMCC)* | `zte_f7005mv3` | **Verified** | `nand-ubi` env-switch (`16M + 233M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7005mv3.md](ttl-flash-f7005mv3.md) |
-| **ZTE ZXHN F7005TV3** *(CT `vid=4`)* | `zte_f7005tv3` | **Verified** | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7005tv3.md](ttl-flash-f7005tv3.md) |
-| **ZTE ZXHN F7015MV3** *(CMCC `vid=2`)* | `zte_f7015mv3` | **Testing** | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | Sister flow: [ttl-flash-f7015uv3b.md](ttl-flash-f7015uv3b.md) (verify `/proc/mtd`) |
-| **ZTE ZXHN F7015TV3** *(CT `vid=1`)* | `zte_f7015tv3` | **Partial** | `nand-ubi` env-switch (`16M @0x900000 + 230M UBI`, 4M RO `parameter tags`) | `sysupgrade.bin` + `initramfs.itb` | Standard `nand-ubi` flow (**kernel at `0x900000`, back up first**) |
-| **ZTE ZXHN F7015UV3b** *(CU `vid=80`)* | `zte_f7015uv3b` | **Testing** | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7015uv3b.md](ttl-flash-f7015uv3b.md) |
-| **STAR SG651H** | `star_sg651h` | **RAM-only** | TFTP RAM boot (all MTD partitions kept RO) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
+| **STAR SG350H** *(SG351 / SG350 v1.1)* | `star_sg350h` | <kbd>🟢 Verified</kbd> | `zxboot-ubi` zero-env (`32M + 211M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sg350h.md](ttl-flash-sg350h.md) |
+| **CMDC HX5-9saLite** *(OEM F627 V6.0)* | `cmdc_hx5-9salite` | <kbd>🟢 Verified</kbd> | `zxboot-ubi` zero-env (`32M + 211M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-hx5-9salite.md](ttl-flash-hx5-9salite.md) |
+| **Skyworth SK-D840N** *(CMCC `vid=5`)* | `skyworth_sk-d840n` | <kbd>🟢 Verified</kbd> | `zxboot-ubi` zero-env (`32M + 196M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sk-d840n.md](ttl-flash-sk-d840n.md) |
+| **Skyworth SK-D841N** *(CMCC w/ POTS)* | `skyworth_sk-d841n` | <kbd>🔵 Testing</kbd> | `zxboot-ubi` zero-env (`32M @0x200000 + 196M UBI`) | `sysupgrade.bin` + `initramfs.itb` | Sister flow: [ttl-flash-sk-d840n.md](ttl-flash-sk-d840n.md) (check slot offset) |
+| **ZTE ZXHN F7005MV3** *(CMCC)* | `zte_f7005mv3` | <kbd>🟢 Verified</kbd> | `nand-ubi` env-switch (`16M + 233M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7005mv3.md](ttl-flash-f7005mv3.md) |
+| **ZTE ZXHN F7005TV3** *(CT `vid=4`)* | `zte_f7005tv3` | <kbd>🟢 Verified</kbd> | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7005tv3.md](ttl-flash-f7005tv3.md) |
+| **ZTE ZXHN F7015MV3** *(CMCC `vid=2`)* | `zte_f7015mv3` | <kbd>🔵 Testing</kbd> | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | Sister flow: [ttl-flash-f7015uv3b.md](ttl-flash-f7015uv3b.md) (verify `/proc/mtd`) |
+| **ZTE ZXHN F7015TV3** *(CT `vid=1`)* | `zte_f7015tv3` | <kbd>🟡 Partial</kbd> | `nand-ubi` env-switch (`16M @0x900000 + 230M UBI`, 4M RO `parameter tags`) | `sysupgrade.bin` + `initramfs.itb` | Standard `nand-ubi` flow (**kernel at `0x900000`, back up first**) |
+| **ZTE ZXHN F7015UV3b** *(CU `vid=80`)* | `zte_f7015uv3b` | <kbd>🔵 Testing</kbd> | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7015uv3b.md](ttl-flash-f7015uv3b.md) |
+| **STAR SG651H** | `star_sg651h` | <kbd>🧪 RAM-only</kbd> | TFTP RAM boot (all MTD partitions kept RO) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
 
 ### 2.3 Wi-Fi 6 / Wi-Fi 7 PON & FTTR Gateways (16 Boards, `ZX279133` & `ZX279132`)
 
 | Model | Target Profile | Status | Flash / Boot Scheme | Default Artifacts | Guide |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **ZTE ZXHN G7615AV5** *(FTTR `vid=104`)* | `zte_g7615av5` | **Verified** | `nand-ubi` env-switch (`16M @0x1700000 + 217M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-g7615av5.md](ttl-flash-g7615av5.md) |
-| **ZTE ZXHN F7615MV3** *(CMCC `vid=29`)* | `zte_f7615mv3` | **Verified** | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7615mv3.md](ttl-flash-f7615mv3.md) |
-| **Skyworth SK-D847N** *(CMCC `vid=2`)* | `skyworth_sk-d847n` | **Verified** | `zxboot-ubi` zero-env (`32M + 196M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sk-d847n.md](ttl-flash-sk-d847n.md) |
-| **ZTE ZXHN G7615A** *(`ZX279132` dual-BoB `vid=139`)* | `zte_g7615a` | **Verified** | Syzygy `prod-single-104` (`12M + 104M + 125M`) | `sysupgrade.bin` + `initramfs.itb` | Syzygy flow: [ttl-flash-g7615.md](ttl-flash-g7615.md) |
-| **ZTE ZXHN F7615MV30** *(CMCC `vid=83`)* | `zte_f7615mv30` | **Partial** | `nand-ubi` env-switch (`16M @0x1700000 + 217M UBI`) | `sysupgrade.bin` + `initramfs.itb` | Sister flow: [ttl-flash-f7615mv3.md](ttl-flash-f7615mv3.md) (no trailing BBT partition) |
-| **ZTE ZXHN G7715V5** *(CMCC Wi-Fi 7 FTTR)* | `zte_g7715v5` | **Partial** | `nand-ubi` env-switch (`16M @0x1700000 + 217M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-g7715v5.md](ttl-flash-g7715v5.md) |
-| **ZTE ZXHN HX5-FM1Pro** *(`ZX279132` CMCC `vid=155`)* | `zte_hx5_fm1pro` | **Partial** | 64-bit FIT `conf@132SG` (`40M @0x1700000 + 192M UBI`) | `sysupgrade.bin` + `initramfs.itb` | BootWeb / compatible unsigned-FIT loader |
-| **ZTE ZXHN G7615** *(`ZX279132` CU/CT/CMCC)* | `zte_g7615` | **Testing** | Syzygy `prod-single-104` (`12M + 104M + 125M`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-g7615.md](ttl-flash-g7615.md) |
-| **ZTE ZXHN G7615V2** *(CU FTTR `vid=77`)* | `zte_g7615v2` | **Testing** | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-g7615v2.md](ttl-flash-g7615v2.md) |
-| **ZTE ZXHN F7615UV3b** *(CU FTTR `vid=63`)* | `zte_f7615uv3b` | **Testing** | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7615uv3b.md](ttl-flash-f7615uv3b.md) |
-| **Skyworth SK-D849N CU** *(CU `vid=2`)* | `skyworth_sk-d849n-cu` | **Testing** | `nand-ubi` env-switch (`22M @0x200000 + 224M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sk-d849n-cu.md](ttl-flash-sk-d849n-cu.md) |
-| **CMDC DCMG150** *(Parallel NAND FTTR)* | `cmdc_dcmg150` | **RAM-only** | `zxboot-ubi` prepared (RAM-boot only by default) | `initramfs.itb` only | [ttl-flash-dcmg150.md](ttl-flash-dcmg150.md) |
-| **CMCC FXM6000** *(Parallel NAND FTTR)* | `cmcc_fxm6000` | **RAM-only** | `zxboot-ubi` prepared (RAM-boot only by default) | `initramfs.itb` only | [ttl-flash-fxm6000.md](ttl-flash-fxm6000.md) |
-| **ZTE ZXHN G7611V2** *(4×1G + FTTR `vid=81`)* | `zte_g7611v2` | **RAM-only** | TFTP RAM boot (all OEM partitions RO) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
-| **STAR SG659HZ** *(CU Wi-Fi 6)* | `star_sg659hz` | **RAM-only** | `zxboot-ubi` 6M LZMA prepared (RAM-boot only) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
-| **ZTE ZXEN G100S/G100P-17N3** *(512M NAND Wi-Fi 7)* | `zte_g100s-17n3` | **RAM-only** | `16M @0x1c00000 + 464M UBI` prepared (RAM-boot only) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
+| **ZTE ZXHN G7615AV5** *(FTTR `vid=104`)* | `zte_g7615av5` | <kbd>🟢 Verified</kbd> | `nand-ubi` env-switch (`16M @0x1700000 + 217M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-g7615av5.md](ttl-flash-g7615av5.md) |
+| **ZTE ZXHN F7615MV3** *(CMCC `vid=29`)* | `zte_f7615mv3` | <kbd>🟢 Verified</kbd> | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7615mv3.md](ttl-flash-f7615mv3.md) |
+| **Skyworth SK-D847N** *(CMCC `vid=2`)* | `skyworth_sk-d847n` | <kbd>🟢 Verified</kbd> | `zxboot-ubi` zero-env (`32M + 196M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sk-d847n.md](ttl-flash-sk-d847n.md) |
+| **ZTE ZXHN G7615A** *(`ZX279132` dual-BoB `vid=139`)* | `zte_g7615a` | <kbd>🟢 Verified</kbd> | Syzygy `prod-single-104` (`12M + 104M + 125M`) | `sysupgrade.bin` + `initramfs.itb` | Syzygy flow: [ttl-flash-g7615.md](ttl-flash-g7615.md) |
+| **ZTE ZXHN F7615MV30** *(CMCC `vid=83`)* | `zte_f7615mv30` | <kbd>🟡 Partial</kbd> | `nand-ubi` env-switch (`16M @0x1700000 + 217M UBI`) | `sysupgrade.bin` + `initramfs.itb` | Sister flow: [ttl-flash-f7615mv3.md](ttl-flash-f7615mv3.md) (no trailing BBT partition) |
+| **ZTE ZXHN G7715V5** *(CMCC Wi-Fi 7 FTTR)* | `zte_g7715v5` | <kbd>🟡 Partial</kbd> | `nand-ubi` env-switch (`16M @0x1700000 + 217M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-g7715v5.md](ttl-flash-g7715v5.md) |
+| **ZTE ZXHN HX5-FM1Pro** *(`ZX279132` CMCC `vid=155`)* | `zte_hx5_fm1pro` | <kbd>🟡 Partial</kbd> | 64-bit FIT `conf@132SG` (`40M @0x1700000 + 192M UBI`) | `sysupgrade.bin` + `initramfs.itb` | BootWeb / compatible unsigned-FIT loader |
+| **ZTE ZXHN G7615** *(`ZX279132` CU/CT/CMCC)* | `zte_g7615` | <kbd>🔵 Testing</kbd> | Syzygy `prod-single-104` (`12M + 104M + 125M`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-g7615.md](ttl-flash-g7615.md) |
+| **ZTE ZXHN G7615V2** *(CU FTTR `vid=77`)* | `zte_g7615v2` | <kbd>🔵 Testing</kbd> | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-g7615v2.md](ttl-flash-g7615v2.md) |
+| **ZTE ZXHN F7615UV3b** *(CU FTTR `vid=63`)* | `zte_f7615uv3b` | <kbd>🔵 Testing</kbd> | `nand-ubi` env-switch (`16M @0x1700000 + 216M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-f7615uv3b.md](ttl-flash-f7615uv3b.md) |
+| **Skyworth SK-D849N CU** *(CU `vid=2`)* | `skyworth_sk-d849n-cu` | <kbd>🔵 Testing</kbd> | `nand-ubi` env-switch (`22M @0x200000 + 224M UBI`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sk-d849n-cu.md](ttl-flash-sk-d849n-cu.md) |
+| **CMDC DCMG150** *(Parallel NAND FTTR)* | `cmdc_dcmg150` | <kbd>🧪 RAM-only</kbd> | `zxboot-ubi` prepared (RAM-boot only by default) | `initramfs.itb` only | [ttl-flash-dcmg150.md](ttl-flash-dcmg150.md) |
+| **CMCC FXM6000** *(Parallel NAND FTTR)* | `cmcc_fxm6000` | <kbd>🧪 RAM-only</kbd> | `zxboot-ubi` prepared (RAM-boot only by default) | `initramfs.itb` only | [ttl-flash-fxm6000.md](ttl-flash-fxm6000.md) |
+| **ZTE ZXHN G7611V2** *(4×1G + FTTR `vid=81`)* | `zte_g7611v2` | <kbd>🧪 RAM-only</kbd> | TFTP RAM boot (all OEM partitions RO) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
+| **STAR SG659HZ** *(CU Wi-Fi 6)* | `star_sg659hz` | <kbd>🧪 RAM-only</kbd> | `zxboot-ubi` 6M LZMA prepared (RAM-boot only) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
+| **ZTE ZXEN G100S/G100P-17N3** *(512M NAND Wi-Fi 7)* | `zte_g100s-17n3` | <kbd>🧪 RAM-only</kbd> | `16M @0x1c00000 + 464M UBI` prepared (RAM-boot only) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
 
 ### 2.4 `ZX279131` PON ONUs (1 Board, Standalone `zx279131` Target)
 
 | Model | Target Profile | Status | Flash / Boot Scheme | Default Artifacts | Guide |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Ruijie T60G** | `ruijie_t60g` | **RAM-only** | 64-bit FIT `config-1` TFTP RAM boot (read-only Denali NAND) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
+| **Ruijie T60G** | `ruijie_t60g` | <kbd>🧪 RAM-only</kbd> | 64-bit FIT `config-1` TFTP RAM boot (read-only Denali NAND) | `initramfs.itb` only | Section 3 generic TFTP RAM boot |
 
 ---
 
