@@ -1,6 +1,6 @@
 # ZWRT 标准编译指南（ImmortalWrt 25.12 / Linux 7.3.9）
 
-🌐 **语言 / Language**：**简体中文** | [English](build-guide.en.md) · 🏠 [返回主 README](../../README.md) · 📚 [文档中心](../README.md)
+**简体中文** | [English](build-guide.en.md) · [返回项目首页](../../README.md) · [文档目录](../README.md)
 
 ZWRT 严格遵循标准 ImmortalWrt 目录与构建规范，**无需任何外部构建包装脚本或私有 `*.defconfig`**，直接通过 `make menuconfig` 或 3 行最小 `.config` 即可编译全部 30 款机型。
 

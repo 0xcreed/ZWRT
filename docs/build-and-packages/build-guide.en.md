@@ -1,6 +1,6 @@
 # ZWRT Standard Build Guide (ImmortalWrt 25.12 / Linux 7.3.9)
 
-🌐 **Language / 语言**：[简体中文](build-guide.md) | **English** · 🏠 [Back to Root README](../../README.en.md) · 📚 [Docs Hub](../README.en.md)
+[简体中文](build-guide.md) | **English** · [Back to Project Root](../../README.en.md) · [Documentation](../README.en.md)
 
 ZWRT follows the standard ImmortalWrt build layout with **zero custom wrapper scripts and zero non-standard `*.defconfig` files**. All 30 board profiles build directly via `make menuconfig` or a minimal 3-line `.config`.
 

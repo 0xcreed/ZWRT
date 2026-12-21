@@ -1,6 +1,6 @@
 # ZWRT v4.0 Hardware Datapath Architecture & `ZFP V4.0` Microcode Specification
 
-🌐 **Language / 语言**：[简体中文](zfp-v4-acceleration.md) | **English** · 🏠 [Back to Root README](../../README.en.md) · 📚 [Docs Hub](../README.en.md)
+[简体中文](zfp-v4-acceleration.md) | **English** · [Back to Project Root](../../README.en.md) · [Documentation](../README.en.md)
 
 ZWRT v4.0 (`next` mainline) delivers a three-layer lockless/ordered hardware acceleration pipeline — **L1 `nf_flow_table` → L2 `fnoffload.ko` → L3 `npu.ko`** — achieving four-zone `ZFP V4.0` PPU microcode lifecycle closure and dual-SoC capability parity across **ZTE `ZX279133` (dual-core Cortex-A53)** and **`ZX279132` (quad-core Cortex-A53)**, alongside **TC flower hardware flow offload** for standalone **`ZX279131`** PP/SW ONUs.
 

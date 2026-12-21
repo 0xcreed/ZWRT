@@ -1,6 +1,6 @@
 # ZWRT v4.0 硬件转发架构与 `ZFP V4.0` 四分区微码规范
 
-🌐 **语言 / Language**：**简体中文** | [English](zfp-v4-acceleration.en.md) · 🏠 [返回主 README](../../README.md) · 📚 [文档中心](../README.md)
+**简体中文** | [English](zfp-v4-acceleration.en.md) · [返回项目首页](../../README.md) · [文档目录](../README.md)
 
 ZWRT v4.0（`next` 主线）围绕 **L1 `nf_flow_table` → L2 `fnoffload.ko` → L3 `npu.ko`** 三层无锁/保序硬件加速管线，在 **`ZX279133`（双核 Cortex-A53）** 与 **`ZX279132`（四核 Cortex-A53）** 双 SoC 上实现了四分区 `ZFP V4.0` 基本块微码闭环与能力平权，并同步支持 **`ZX279131`** 独立 PP/SW 以太网的 **TC flower 硬件流表卸载**。
 

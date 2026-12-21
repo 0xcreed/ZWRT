@@ -1,6 +1,6 @@
 # ZWRT (`v4.0` / `ZFP V4.0` `next` Mainline) New Board Porting & Pull Request Standards
 
-🌐 **Language / 语言**：[简体中文](new-device-and-pr-guide.md) | **English** · 🏠 [Back to Root README](../../README.en.md) · 📚 [Docs Hub](../README.en.md)
+[简体中文](new-device-and-pr-guide.md) | **English** · [Back to Project Root](../../README.en.md) · [Documentation](../README.en.md)
 
 This document defines the unified engineering standards and acceptance gates for submitting **new board ports, kernel driver fixes, userspace utilities, and LuCI app Pull Requests (PRs)** to the ZWRT `next` mainline (**ZWRT v4.0**: Linux `7.3.9` + four-zone `ZFP V4.0` three-layer hardware acceleration & dual-SoC microcode parity + decoupled 7-package userspace + `ZX279131` standalone target).
 

@@ -1,6 +1,6 @@
 # ZWRT 内核模块、7 包解耦套件与内置插件矩阵
 
-🌐 **语言 / Language**：**简体中文** | [English](packages-matrix.en.md) · 🏠 [返回主 README](../../README.md) · 📚 [文档中心](../README.md)
+**简体中文** | [English](packages-matrix.en.md) · [返回项目首页](../../README.md) · [文档目录](../README.md)
 
 ZWRT 采用 **7 包独立原生 ELF 解耦架构** 与标准 `target.mk` / `DEVICE_PACKAGES` 自动按板型装配机制，零冗余耦合、零闭源二进制 `.ko`。
 

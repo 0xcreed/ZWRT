@@ -1,6 +1,6 @@
 # ZWRT Kernel Modules, 7-Package Core Suite & Built-in Plugins Matrix
 
-🌐 **Language / 语言**：[简体中文](packages-matrix.md) | **English** · 🏠 [Back to Root README](../../README.en.md) · 📚 [Docs Hub](../README.en.md)
+[简体中文](packages-matrix.md) | **English** · [Back to Project Root](../../README.en.md) · [Documentation](../README.en.md)
 
 ZWRT enforces a **decoupled 7-package standalone native ELF userspace architecture** paired with standard `target.mk` / `DEVICE_PACKAGES` role-based selection — zero monolithic bloat and zero closed-source `.ko` binaries.
 

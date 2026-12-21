@@ -1,6 +1,6 @@
 # ZWRT 自检接口、分域故障排查与 Issue 提交指南
 
-🌐 **语言 / Language**：**简体中文** | [English](selftest-and-troubleshooting.en.md) · 🏠 [返回主 README](../../README.md) · 📚 [文档中心](../README.md)
+**简体中文** | [English](selftest-and-troubleshooting.en.md) · [返回项目首页](../../README.md) · [文档目录](../README.md)
 
 ZWRT v4.0 在所有 `ZX279133` / `ZX279132` 固件中内置了一站式四分区 `ZFP V4.0` 硬件自检命令 `/usr/sbin/zwrt-ppu-selftest` 与 7 包解耦专项诊断 CLI。**提交任何故障 Issue 前，请务必先在设备 SSH 终端执行下述自检与采集命令。**
 

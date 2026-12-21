@@ -1,6 +1,6 @@
 # ZWRT Hardware Self-Test, Diagnostics & Issue Reporting Guide
 
-🌐 **Language / 语言**：[简体中文](selftest-and-troubleshooting.md) | **English** · 🏠 [Back to Root README](../../README.en.md) · 📚 [Docs Hub](../README.en.md)
+[简体中文](selftest-and-troubleshooting.md) | **English** · [Back to Project Root](../../README.en.md) · [Documentation](../README.en.md)
 
 Every `ZX279133` / `ZX279132` ZWRT v4.0 image ships with the onboard four-zone `ZFP V4.0` hardware verifier `/usr/sbin/zwrt-ppu-selftest` alongside decoupled domain CLI utilities. **Before opening any bug report, run the self-test and diagnostic commands below over SSH and attach their text output.**
 
