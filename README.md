@@ -8,7 +8,7 @@
 
 本项目旨在用全套开源驱动替代原厂老旧内核与闭源模块，在保持标准 OpenWrt / ImmortalWrt 使用习惯和软件生态的同时，完整发挥中兴自研芯片的 NPU 硬件转发、万兆光口接入与无线硬件加速能力。
 
-目录：[功能特点](#功能特点) · [支持机型与适配状态](#支持机型与适配状态) · [快速编译](#快速编译) · [文档目录](#文档目录) · [问题反馈与参与开发](#问题反馈与参与开发)
+目录：[功能特点](#功能特点) · [支持机型与适配状态](#支持机型与适配状态) · [快速编译](#快速编译) · [文档目录](#文档目录) · [问题反馈与参与开发](#问题反馈与参与开发) · [致谢与开源许可](#致谢与开源许可)
 
 ---
 
@@ -29,8 +29,8 @@
 
 当前主线（`next` 分支）共收录 **30 款** 机型。刷机或选购前请先核对下表中的 **适配状态** 与 **刷机方式**：
 
-- <kbd>🟢 已验证</kbd> **（11 款）**：可刷入闪存长期使用，断电重启配置正常保存，核心有线、光口（或交换机）及 Wi-Fi 均已通过真机测试。
-- <kbd>🟡 部分可用</kbd> **（5 款）**：系统可正常刷入闪存运行，但个别硬件模块尚在修复或有额外编译要求（详见表格说明）。
+- <kbd>🟢 已验证</kbd> **（12 款）**：可刷入闪存长期使用，断电重启配置正常保存，核心有线、光口（或交换机）及 Wi-Fi 均已通过真机测试。
+- <kbd>🟡 部分可用</kbd> **（4 款）**：系统可正常刷入闪存运行，但个别硬件模块尚在修复或有额外编译要求（详见表格说明）。
 - <kbd>🔵 测试中</kbd> **（7 款）**：已按原厂硬件参数和分区表生成正式刷机包（`sysupgrade.bin`），欢迎有真机的用户反馈测试结果。
 - <kbd>🧪 仅内存版</kbd> **（7 款）**：安全起见暂不生成写闪存刷机包（`IMAGES :=`），默认仅编译出 `initramfs.itb` 内存测试包，供串口 + TFTP 临时引导进系统测试，断电重启即恢复原厂系统。
 
@@ -69,7 +69,7 @@
 | **中兴 ZXHN F7615MV3**<br>*(移动版 `vid=29`)* | `zte_f7615mv3` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B/8226B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟢 已验证</kbd><br>兼容两款不同 OOB 规格闪存批次，光口 O5、2.5G、Wi-Fi 与双 USB 全部通过实测 | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 刷机教程](docs/flashing/ttl-flash-f7615mv3.md) |
 | **创维 Skyworth SK-D847N**<br>*(移动版 `vid=2`)* | `skyworth_sk-d847n` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟢 已验证</kbd><br>TTL 免改 U-Boot 环境变量（`zxboot-ubi`，196M UBI） | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 刷机教程](docs/flashing/ttl-flash-sk-d847n.md) |
 | **中兴 ZXHN G7615A**<br>*(移动/联通 `vid=139`)* | `zte_g7615a` | **ZX279132 (四核)**<br>512M / 256M SPI-NAND | 双光芯片上行 (`GN28L95+GN25L95`) + 1× 2.5G + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟢 已验证</kbd><br>基于 Syzygy U-Boot 双 UBI 分区持久化、Wi-Fi 与 USB 均已实测（外置 FPGA 从光猫口暂不支持） | `sysupgrade.bin` + `initramfs.itb`<br>[Syzygy 刷机说明](docs/flashing/ttl-flash-g7615.md) |
-| **中兴 ZXHN F7615MV30**<br>*(移动版 `vid=83`)* | `zte_f7615mv30` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 10G XG-PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟡 部分可用</kbd><br>刷机冷启、2.5G、Wi-Fi 6 与双 USB 全部实测正常，**仅剩插光纤 O5 注册待实测确认** | `sysupgrade.bin` + `initramfs.itb`<br>[刷机方案总览](docs/flashing/README.md) |
+| **中兴 ZXHN F7615MV30**<br>*(移动版 `vid=83`)* | `zte_f7615mv30` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 10G XG-PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟢 已验证</kbd><br>闪存冷启、XG-PON 带纤 O5 注册、2.5G/千兆网口、Wi-Fi 6 与双 USB 均已实测通过 | `sysupgrade.bin` + `initramfs.itb`<br>[刷机方案总览](docs/flashing/README.md) |
 | **中兴 ZXHN G7715V5**<br>*(移动 Wi-Fi 7 FTTR)* | `zte_g7715v5` | ZX279133 (双核)<br>512M / 256M SPI-NAND | 10G PON + 1× 2.5G (`ZX279201`+`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 7** (`QCN9224`) | <kbd>🟡 部分可用</kbd><br>闪存持久化、XG-PON 拨号与双 USB 已实测正常；**`QCN9224` Wi-Fi 7 无线与下行 FTTR 暂不可用，仍在修复** | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 刷机教程](docs/flashing/ttl-flash-g7715v5.md) |
 | **中兴 ZXHN HX5-FM1Pro**<br>*(移动 FTTR `vid=155`)* | `zte_hx5_fm1pro` | **ZX279132 (四核)**<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟡 部分可用</kbd><br>10G-EPON 冷启、Wi-Fi 供电控制与 `40M+192M` 分区已验证；原厂引导验签，需配合 BootWeb 或第三方引导器启动 | `sysupgrade.bin` + `initramfs.itb`<br>[刷机方案总览](docs/flashing/README.md) |
 | **中兴 ZXHN G7615**<br>*(联通 `vid=57` / 电信 `vid=141`)* | `zte_g7615` | **ZX279132 (四核)**<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | <kbd>🔵 测试中</kbd><br>采用 Syzygy 双 UBI 持久化方案（原厂 U-Boot 可 TFTP 跑内存版，刷入闪存需先刷现代 Syzygy U-Boot） | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 与引导教程](docs/flashing/ttl-flash-g7615.md) |
@@ -153,6 +153,29 @@ dmesg | grep -Ei 'zx27913|npu|ppu|pon|woe|fnoffload|fttr|warn|bug|oops|panic' | 
 
 ---
 
-## 开源许可
+## 致谢与开源许可
 
-本项目基于 [OpenWrt](https://openwrt.org/) 与 [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) 构建，遵循 [GPL-2.0-only](COPYING) 及各组件对应开源许可证。感谢所有参与真机测试与代码贡献的社区开发者。
+ZWRT 的持续演进离不开上游开源社区的技术积累，也离不开众多玩家拆机接串口、备份分区、冒着变砖风险完成一次次真机测试。在此向所有支持本项目的项目与个人致以诚挚感谢：
+
+### 1. 上游开源项目与技术基石
+
+- **[OpenWrt](https://openwrt.org/) 与 [ImmortalWrt](https://github.com/immortalwrt/immortalwrt)**：提供了成熟的嵌入式构建系统、`firewall4`（`nftables`）、`ubus` / `rpcd` / `ucode` 基础架构与现代 LuCI 管理框架，使中兴平台能够无缝融入标准开源固件生态。
+- **Linux 内核与开源无线社区（`mac80211` / `mt76` / `ath12k`）**：感谢内核网络子系统以及 `mt76`、`ath12k` 维护团队的长期耕耘，让本项目得以彻底告别老旧闭源驱动，在 `MT7916`、`MT7993`、`QCN6224`、`QCN9224` 上实现全开源无线管理与 NPU 硬件卸载协同。
+- **内置生态组件与主题作者**：感谢 **prpl Foundation（`prplMesh`）** 及 Andrei Ovcharenko 的原生 OpenWrt 打包工作提供的 EasyMesh 基础栈；感谢 **daeuniverse（`dae`）** 的 eBPF 透明代理实现；感谢 **`msd_lite`** 与 **`rtp2httpd`** 在 IPTV 组播转单播及快速换台（FCC）架构上的开源积累；感谢 **OpenAppFilter（OAF）** 在应用识别特征领域的探索，以及 **`luci-theme-design`**、**AeroWRT（`luci-theme-aerowrt`）** 与 **`luci-theme-argon`** 作者与维护者带来的现代 Web 界面体验。
+
+### 2. 引导程序与硬件先行探索
+
+- 感谢 **Syzygy U-Boot** 为中兴 `ZX279132` 四核光猫（`G7615` / `G7615A` 等）提供的现代 64-bit FIT 引导、双 UBI 分区布局与 Web 恢复支持。
+- 感谢早期在中兴 `ZX279133` / `ZX279132` / `ZX279131` 平台上探索拆机引脚、整理原厂分区规律、分析光模块校准机制并无私分享资料的所有先行开发者。
+
+### 3. 社区代码与机型适配贡献者
+
+感谢以下直接向本仓库提交新机型适配、内核驱动修复、PON 光口校准、无线/Mesh 改进、LuCI 插件优化及刷机文档的社区开发者（按贡献记录整理，排名不分先后）：
+
+`vhu231`、`39moe`、`1948067484`、`cc201008`、`Heroicus`、`zhoufla`、`epyc66`、`gcshr`、`nKsyn`、`Nattsu39`、`ASDguy9527`、`deepsleepv4`、`fan0312`、`oyy321`、`danbao`、`Kikoch`、`Opnwall`、`sanwupro`、`sy1989`、`xiaoxiaozhou-zcx`、`YangHaoNing-CN`、`Aabandon`、`Adams`、`aybru`、`ccqwertyui`、`cheneylaw`、`DickDock`、`DreamLighter`、`fang`、`Morrowind`、`MousenIvan`、`OCEagle`、`oneshu`、`sKyissKy`、`wyd19841002-create`、`xe5700`、`yousalovehanser`、`YuZu`（`柚子`）、`Zlion-Y`。
+
+同时感谢每一位在 GitHub Issues 和社区群组中协助测试 `initramfs` 内存包、反馈 `zwrt-ppu-selftest` 报告、核对指示灯 GPIO 与不同运营商硬件批次差异的用户。
+
+### 4. 开源许可证
+
+本项目主体遵循 **[GPL-2.0-only](COPYING)** 开源许可证；仓库内收录的各独立软件包、固件与主题组件分别遵循其各自声明的开源许可证（GPL-2.0、Apache-2.0、BSD、MIT、AGPL-3.0 等）。

@@ -8,7 +8,7 @@ Open-source [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) (`openwrt-
 
 ZWRT replaces vendor legacy kernels and closed-source binary modules with a clean, fully open-source software stack — giving you standard OpenWrt configuration and package compatibility while keeping full NPU hardware packet acceleration, native 10G fiber access, and hardware-offloaded Wi-Fi.
 
-Contents: [Features](#features) · [Supported Devices](#supported-devices) · [Quick Build](#quick-build) · [Documentation](#documentation) · [Reporting Bugs & Contributing](#reporting-bugs--contributing)
+Contents: [Features](#features) · [Supported Devices](#supported-devices) · [Quick Build](#quick-build) · [Documentation](#documentation) · [Reporting Bugs & Contributing](#reporting-bugs--contributing) · [Acknowledgements & License](#acknowledgements--license)
 
 ---
 
@@ -29,8 +29,8 @@ Contents: [Features](#features) · [Supported Devices](#supported-devices) · [Q
 
 The `next` branch currently supports **30 board profiles**. Check the **Status** and **Flashing Method** columns before building or flashing:
 
-- <kbd>🟢 Verified</kbd> **(11 boards)**: Ready for daily persistent flash use. Configuration survives power cycles, and core Ethernet, PON (or DSA switch), and Wi-Fi paths are tested on real hardware.
-- <kbd>🟡 Partial</kbd> **(5 boards)**: Persistent boot or primary functions work on hardware, with specific peripherals still under repair or extra build requirements noted inline.
+- <kbd>🟢 Verified</kbd> **(12 boards)**: Ready for daily persistent flash use. Configuration survives power cycles, and core Ethernet, PON (or DSA switch), and Wi-Fi paths are tested on real hardware.
+- <kbd>🟡 Partial</kbd> **(4 boards)**: Persistent boot or primary functions work on hardware, with specific peripherals still under repair or extra build requirements noted inline.
 - <kbd>🔵 Testing</kbd> **(7 boards)**: Builds a flashable `sysupgrade.bin` based on verified OEM partition layouts and hardware dumps; community test reports are welcome.
 - <kbd>🧪 RAM-only</kbd> **(7 boards)**: Persistent flashing is intentionally disabled (`IMAGES :=`) for safety. Only `initramfs.itb` is built for temporary UART + TFTP boot in RAM; power-cycling returns cleanly to stock firmware.
 
@@ -69,7 +69,7 @@ The `next` branch currently supports **30 board profiles**. Check the **Status**
 | **ZTE ZXHN F7615MV3**<br>*(CMCC `vid=29`)* | `zte_f7615mv3` | ZX279133 (2-core)<br>512M / 256M SPI-NAND | Adaptive 10G PON + 1× 2.5G (`RTL8221B/8226B`) + 3× 1G + Dual USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟢 Verified</kbd><br>Tested across both 128B & 256B OOB SPI-NAND batches; PON O5, 2.5G, Wi-Fi, and USB verified | `sysupgrade.bin` + `initramfs.itb`<br>[TTL guide](docs/flashing/ttl-flash-f7615mv3.md) |
 | **Skyworth SK-D847N**<br>*(CMCC `vid=2`)* | `skyworth_sk-d847n` | ZX279133 (2-core)<br>512M / 256M SPI-NAND | Adaptive 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + Dual USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟢 Verified</kbd><br>TTL flash without U-Boot env edits (`zxboot-ubi`, 196M UBI) | `sysupgrade.bin` + `initramfs.itb`<br>[TTL guide](docs/flashing/ttl-flash-sk-d847n.md) |
 | **ZTE ZXHN G7615A**<br>*(CMCC/CU `vid=139`)* | `zte_g7615a` | **ZX279132 (4-core)**<br>512M / 256M SPI-NAND | Dual-BoB PON (`GN28L95+GN25L95`) + 1× 2.5G + 3× 1G + Dual USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟢 Verified</kbd><br>Persistent flash via Syzygy dual-UBI, Wi-Fi, and USB verified (external FPGA FTTR port unsupported) | `sysupgrade.bin` + `initramfs.itb`<br>[Syzygy guide](docs/flashing/ttl-flash-g7615.md) |
-| **ZTE ZXHN F7615MV30**<br>*(CMCC `vid=83`)* | `zte_f7615mv30` | ZX279133 (2-core)<br>512M / 256M SPI-NAND | 10G XG-PON + 1× 2.5G (`RTL8221B`) + 3× 1G + Dual USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟡 Partial</kbd><br>Persistent cold boot, 2.5G, Wi-Fi 6, and Dual USB verified; **only live fiber O5 registration awaits confirmation** | `sysupgrade.bin` + `initramfs.itb`<br>[Flashing overview](docs/flashing/README.en.md) |
+| **ZTE ZXHN F7615MV30**<br>*(CMCC `vid=83`)* | `zte_f7615mv30` | ZX279133 (2-core)<br>512M / 256M SPI-NAND | 10G XG-PON + 1× 2.5G (`RTL8221B`) + 3× 1G + Dual USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟢 Verified</kbd><br>Persistent cold boot, live fiber XG-PON O5 registration, 2.5G/1G ports, Wi-Fi 6, and Dual USB all verified | `sysupgrade.bin` + `initramfs.itb`<br>[Flashing overview](docs/flashing/README.en.md) |
 | **ZTE ZXHN G7715V5**<br>*(CMCC Wi-Fi 7 FTTR)* | `zte_g7715v5` | ZX279133 (2-core)<br>512M / 256M SPI-NAND | 10G PON + 1× 2.5G (`ZX279201`+`RTL8221B`) + 3× 1G + Dual USB + **Wi-Fi 7** (`QCN9224`) | <kbd>🟡 Partial</kbd><br>Persistent flash, XG-PON PPPoE, and Dual USB work; **`QCN9224` Wi-Fi 7 AP and downlink FTTR are currently broken / WIP** | `sysupgrade.bin` + `initramfs.itb`<br>[TTL guide](docs/flashing/ttl-flash-g7715v5.md) |
 | **ZTE ZXHN HX5-FM1Pro**<br>*(CMCC FTTR `vid=155`)* | `zte_hx5_fm1pro` | **ZX279132 (4-core)**<br>512M / 256M SPI-NAND | Adaptive 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + Dual USB + **Wi-Fi 6** (`MT7916`) | <kbd>🟡 Partial</kbd><br>10G-EPON cold boot, Wi-Fi power rails, and `40M+192M` layout verified; stock signed bootloader requires BootWeb or an unsigned-FIT loader | `sysupgrade.bin` + `initramfs.itb`<br>[Flashing overview](docs/flashing/README.en.md) |
 | **ZTE ZXHN G7615**<br>*(CU `vid=57` / CT `vid=141`)* | `zte_g7615` | **ZX279132 (4-core)**<br>512M / 256M SPI-NAND | Adaptive 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + Dual USB + **Wi-Fi 6** (`MT7916`) | <kbd>🔵 Testing</kbd><br>Uses Syzygy dual-UBI layout (TFTP RAM-boots on stock U-Boot; persistent flash requires installing Syzygy U-Boot first) | `sysupgrade.bin` + `initramfs.itb`<br>[TTL & boot guide](docs/flashing/ttl-flash-g7615.md) |
@@ -153,6 +153,29 @@ New board ports, driver fixes, and package improvements are welcome. Please read
 
 ---
 
-## License
+## Acknowledgements & License
 
-Built on [OpenWrt](https://openwrt.org/) and [ImmortalWrt](https://github.com/immortalwrt/immortalwrt), and released under [GPL-2.0-only](COPYING) and the respective licenses of bundled software packages. Thanks to everyone in the community testing on real hardware and contributing code.
+ZWRT builds upon years of upstream open-source work and the hands-on efforts of community members who opened hardware enclosures, wired UART consoles, backed up calibration partitions, and tested builds across carrier variants. Sincere thanks to every project and individual involved:
+
+### 1. Upstream Open-Source Foundations
+
+- **[OpenWrt](https://openwrt.org/) & [ImmortalWrt](https://github.com/immortalwrt/immortalwrt)**: For the build system, `firewall4` (`nftables`), `ubus` / `rpcd` / `ucode` runtime infrastructure, and the modern LuCI web framework that make a standard open-source experience possible on ZTE hardware.
+- **Linux Kernel & Wireless Communities (`mac80211` / `mt76` / `ath12k`)**: To the kernel networking maintainers and the `mt76` and `ath12k` teams whose upstream drivers allow ZWRT to run a 100% open-source Wi-Fi 6 / Wi-Fi 7 stack (`MT7916`, `MT7993`, `QCN6224`, `QCN9224`) coordinated with NPU hardware offload.
+- **Bundled Ecosystem Projects & Theme Authors**: To the **prpl Foundation (`prplMesh`)** and Andrei Ovcharenko's stock OpenWrt packaging work for the EasyMesh foundation; **daeuniverse (`dae`)** for eBPF transparent proxying; **`msd_lite`** and **`rtp2httpd`** for pioneering multicast-to-HTTP unicast streaming and FCC fast channel change designs; **OpenAppFilter (OAF)** for inspiring application signature classification; and the authors and maintainers of **`luci-theme-design`**, **AeroWRT (`luci-theme-aerowrt`)**, and **`luci-theme-argon`**.
+
+### 2. Bootloader & Hardware Pioneers
+
+- **Syzygy U-Boot**: For bringing modern 64-bit FIT booting, dual-UBI partition layouts, and web recovery support to `ZX279132` quad-core ONUs (`G7615` / `G7615A`).
+- All early hardware researchers who documented `ZX279133` / `ZX279132` / `ZX279131` pinouts, stock partition tables, and optical BOSA calibration behavior.
+
+### 3. Community Code & Board Contributors
+
+Special thanks to the community developers who contributed board ports, kernel driver fixes, PON calibration improvements, Wi-Fi/Mesh enhancements, LuCI refinements, and flashing guides to this repository:
+
+`vhu231`, `39moe`, `1948067484`, `cc201008`, `Heroicus`, `zhoufla`, `epyc66`, `gcshr`, `nKsyn`, `Nattsu39`, `ASDguy9527`, `deepsleepv4`, `fan0312`, `oyy321`, `danbao`, `Kikoch`, `Opnwall`, `sanwupro`, `sy1989`, `xiaoxiaozhou-zcx`, `YangHaoNing-CN`, `Aabandon`, `Adams`, `aybru`, `ccqwertyui`, `cheneylaw`, `DickDock`, `DreamLighter`, `fang`, `Morrowind`, `MousenIvan`, `OCEagle`, `oneshu`, `sKyissKy`, `wyd19841002-create`, `xe5700`, `yousalovehanser`, `YuZu` (`柚子`), and `Zlion-Y`.
+
+Thanks as well to every user who tested `initramfs` builds over TFTP, shared `zwrt-ppu-selftest` logs, verified LED/button GPIOs across hardware batches, and reported detailed Issues.
+
+### 4. License
+
+This repository is distributed under **[GPL-2.0-only](COPYING)**, while individual bundled packages, firmware blobs, and themes remain governed by their respective open-source licenses (GPL-2.0, Apache-2.0, BSD, MIT, AGPL-3.0, etc.).
