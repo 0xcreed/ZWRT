@@ -22,7 +22,7 @@ return view.extend({
 			var loss = (isFinite(Number(olt.tx_dbm)) && isFinite(Number(o.onu_rx_dbm))) ?
 				((Number(olt.tx_dbm) - Number(o.onu_rx_dbm)).toFixed(2) + ' dB') : '--';
 			return E('tr', {}, [
-				E('td', {}, o.display_name || o.alias || o.sn),
+				E('td', {}, [ o.display_name || o.alias || o.sn ]),
 				E('td', {}, o.online ? (o.distance_m.toFixed(1) + ' m') : '-'),
 				E('td', {}, api.fmtDbm(olt.tx_dbm)),
 				E('td', {}, [ E('span', {}, api.fmtDbm(o.onu_rx_dbm)), api.opticalFixMark(o) ]),

@@ -131,8 +131,8 @@ return view.extend({
 			var tone = o.blocked ? 'err' : (o.online ? 'ok' : 'muted');
 			return E('tr', {}, [
 				E('td', {}, o.onu_id >= 0 ? ('#' + o.onu_id) : '-'),
-				E('td', {}, E('strong', {}, o.display_name || o.alias || o.sn)),
-				E('td', { 'style': 'font-family:var(--zfttr-mono);' }, o.sn),
+				E('td', {}, E('strong', {}, [ o.display_name || o.alias || o.sn ])),
+				E('td', { 'style': 'font-family:var(--zfttr-mono);' }, [ o.sn || '' ]),
 				E('td', {}, o.model || '-'),
 				E('td', {}, api.pill(tone, o.state)),
 				E('td', {}, o.online ? (o.distance_m.toFixed(1) + ' m') : '-'),

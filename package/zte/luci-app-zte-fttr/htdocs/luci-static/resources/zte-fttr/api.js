@@ -370,7 +370,7 @@ function confirmModal(title, message, confirmLabel, onConfirm, onCancel) {
 	ui.showModal(title || '操作确认', [
 		E('div', { 'class': 'zfttr-modal' }, [
 			errEl,
-			E('p', { 'style': 'margin:0 0 14px;white-space:pre-line;line-height:1.55;' }, message || ''),
+			E('p', { 'style': 'margin:0 0 14px;white-space:pre-line;line-height:1.55;' }, [ message || '' ]),
 			E('div', { 'class': 'zfttr-actions button-row', 'style': 'justify-content:flex-end;margin-top:14px;' }, [
 				cancelBtn,
 				okBtn

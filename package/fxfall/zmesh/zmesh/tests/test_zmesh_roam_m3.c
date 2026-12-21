@@ -141,8 +141,9 @@ static void test_m3_r2_q4_ewma_glitch_immunity_and_adaptive_poll(void)
 	const uint8_t al[6]   = { 0x02, 0x5A, 0x4D, 0x01, 0x02, 0x03 };
 	const uint8_t bss5[6] = { 0x02, 0x5A, 0x4D, 0x01, 0x02, 0x05 };
 	const uint8_t sta[6]  = { 0xAA, 0xBB, 0xCC, 0x00, 0x11, 0x22 };
+	const uint8_t sta2[6] = { 0xAA, 0xBB, 0xCC, 0x00, 0x11, 0x33 };
 	struct zmesh_client_ir cli;
-	struct zmesh_sta_track_entry *e;
+	struct zmesh_sta_track_entry *e, *e2;
 
 	zmeshd_roam_init(&eng);
 	memset(&cli, 0, sizeof(cli));
@@ -152,39 +153,52 @@ static void test_m3_r2_q4_ewma_glitch_immunity_and_adaptive_poll(void)
 	(void)snprintf(cli.band, sizeof(cli.band), "5G");
 	cli.tx_mbps = 400U;
 	cli.rx_mbps = 300U;
-	cli.signal_dbm = -60;
+	cli.signal_dbm = -65;
 
-	/* Seed steady -60 dBm at t=1000ms */
+	/* Seed steady -65 dBm (> -72 + 6 = -66 dBm) at t=1000ms */
 	e = zmeshd_roam_observe_sta(&eng, al, 0, &cli, -78, -72, 1000ULL);
 	assert(e != NULL);
-	assert(zmeshd_roam_smoothed_dbm(e) == -60);
+	assert(zmeshd_roam_smoothed_dbm(e) == -65);
 	assert(zmeshd_roam_calc_node_poll_ms(&eng, 0U, al, -78, -72) == ZMESH_ROAM_POLL_STEADY_MS);
 
-	/* Advance past 8s grace (t=10000ms), inject SINGLE -82 dBm body-shadowing glitch! */
-	cli.signal_dbm = -82;
+	/* Advance past 8s grace (t=10000ms), inject SINGLE -72 dBm body-shadowing dip (<8 dB drop -> 3/8 EWMA) */
+	cli.signal_dbm = -72;
 	e = zmeshd_roam_observe_sta(&eng, al, 0, &cli, -78, -72, 10000ULL);
-	assert(zmeshd_roam_smoothed_dbm(e) == -68); /* (5*-60 + 3*-82)/8 = -68.25 -> -68 dBm */
+	assert(zmeshd_roam_smoothed_dbm(e) == -68); /* (5*-65 + 3*-72)/8 = -67.625 -> -68 dBm */
 	assert(e->consecutive_weak_samples == 1U);
-	/* M3-R2 HARD COUNTER-PROOF: MUST NOT trigger weak roam on single transient fade! */
+	/* M3-R2 HARD COUNTER-PROOF: MUST NOT trigger weak roam on single mild transient dip! */
 	assert(!zmeshd_roam_is_sta_weak_ready(e, -78, -72, 10000ULL));
-	/* At -68 dBm (<= -72 + 4 dB = -68 dB!), node enters 1500ms fast edge polling! */
+	/* At -68 dBm (<= -72 + 6 dB = -66 dB!), node enters fast edge polling! */
 	assert(zmeshd_roam_calc_node_poll_ms(&eng, 0U, al, -78, -72) == ZMESH_ROAM_POLL_FAST_MS);
 
-	/* Recovery sample -60 dBm resets consecutive_weak_samples -> back to 9000ms steady */
-	cli.signal_dbm = -60;
+	/* Recovery sample -59 dBm resets consecutive_weak_samples -> back to steady polling */
+	cli.signal_dbm = -59;
 	(void)zmeshd_roam_observe_sta(&eng, al, 0, &cli, -78, -72, 11500ULL);
 	assert(e->consecutive_weak_samples == 0U);
 	assert(zmeshd_roam_calc_node_poll_ms(&eng, 0U, al, -78, -72) == ZMESH_ROAM_POLL_STEADY_MS);
 
-	/* Genuine walk-away: 3 consecutive -78 dBm samples cross -72 dBm and arm weak_ready */
-	cli.signal_dbm = -78;
+	/* Genuine gradual walk-away: 3 consecutive weak samples cross -72 dBm and arm weak_ready */
+	cli.signal_dbm = -72;
 	(void)zmeshd_roam_observe_sta(&eng, al, 0, &cli, -78, -72, 13000ULL);
 	assert(!zmeshd_roam_is_sta_weak_ready(e, -78, -72, 13000ULL));
+	cli.signal_dbm = -74;
 	(void)zmeshd_roam_observe_sta(&eng, al, 0, &cli, -78, -72, 14500ULL);
+	cli.signal_dbm = -77;
 	(void)zmeshd_roam_observe_sta(&eng, al, 0, &cli, -78, -72, 16000ULL);
 	assert(e->consecutive_weak_samples == 3U);
 	assert(zmeshd_roam_smoothed_dbm(e) <= -72);
 	assert(zmeshd_roam_is_sta_weak_ready(e, -78, -72, 16000ULL));
+
+	/* Fast-walk steep cliff plunge (>= 8 dB drop into <= thr - 6 dB): 7/8 tracking & immediate 1-sample ready */
+	memcpy(cli.mac, sta2, 6U);
+	cli.signal_dbm = -60;
+	e2 = zmeshd_roam_observe_sta(&eng, al, 0, &cli, -78, -72, 1000ULL);
+	assert(e2 != NULL);
+	cli.signal_dbm = -82;
+	e2 = zmeshd_roam_observe_sta(&eng, al, 0, &cli, -78, -72, 10000ULL);
+	assert(zmeshd_roam_smoothed_dbm(e2) == -79); /* (1*-60 + 7*-82)/8 = -79.25 -> -79 dBm */
+	assert(e2->consecutive_weak_samples == 1U);
+	assert(zmeshd_roam_is_sta_weak_ready(e2, -78, -72, 10000ULL));
 
 	/* PS Doze +3 dB compensation: idle phone (tx=6, rx=6) lowers -72 threshold to -75 dBm */
 	e->tx_mbps = 6U;
