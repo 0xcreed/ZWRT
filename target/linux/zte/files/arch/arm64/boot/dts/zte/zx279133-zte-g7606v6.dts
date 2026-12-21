@@ -94,13 +94,6 @@
 		};
 	};
 
-	aliases {
-		led-boot = &led_internet;
-		led-failsafe = &led_internet;
-		led-running = &led_internet;
-		led-upgrade = &led_internet;
-	};
-
 	keys {
 		compatible = "gpio-keys";
 
@@ -151,11 +144,11 @@
 			default-state = "off";
 		};
 
-		led_internet: led-internet {
+		led-internet {
 			color = <LED_COLOR_ID_GREEN>;
 			function = "internet";
 			gpios = <&gpio1 12 GPIO_ACTIVE_LOW>;
-			default-state = "on";
+			default-state = "off";
 		};
 
 		led-fttr {
