@@ -40,8 +40,8 @@ return view.extend({
 
 		var wlRows = onus.map(function(o) {
 			return E('tr', {}, [
-				E('td', { 'style': 'font-family:var(--zfttr-mono);' }, o.sn),
-				E('td', {}, o.display_name || o.alias || '-'),
+				E('td', { 'style': 'font-family:var(--zfttr-mono);' }, [ o.sn || '' ]),
+				E('td', {}, [ o.display_name || o.alias || '-' ]),
 				E('td', {}, o.whitelisted ? api.pill('ok', '已授权') : api.pill('warn', '未授权')),
 				E('td', {}, E('button', {
 					'type': 'button',
