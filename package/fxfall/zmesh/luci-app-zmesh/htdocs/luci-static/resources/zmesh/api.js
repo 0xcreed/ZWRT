@@ -703,6 +703,8 @@ function renderMeshTopologySvg(nodes, onSelectNode) {
 					} else {
 						linkMeta = (n.backhaul_port ? (n.backhaul_port + (' ' + _('Wired'))) : _('Wired Backhaul')) + (spd ? (' · ' + spd) : '');
 					}
+				} else if (n.backhaul_type === 'fttr') {
+					linkMeta = st.label;
 				} else {
 					linkMeta = st.label + (spd ? (' · ' + spd) : '');
 					if (n.link_rssi_dbm !== null && n.link_rssi_dbm !== undefined && isFinite(Number(n.link_rssi_dbm)))
