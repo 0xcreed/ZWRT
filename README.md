@@ -161,7 +161,7 @@ ZWRT 的持续演进离不开上游开源社区的技术积累，也离不开众
 
 - **[OpenWrt](https://openwrt.org/) 与 [ImmortalWrt](https://github.com/immortalwrt/immortalwrt)**：提供了成熟的嵌入式构建系统、`firewall4`（`nftables`）、`ubus` / `rpcd` / `ucode` 基础架构与现代 LuCI 管理框架，使中兴平台能够无缝融入标准开源固件生态。
 - **Linux 内核与开源无线社区（`mac80211` / `mt76` / `ath12k`）**：感谢内核网络子系统以及 `mt76`、`ath12k` 维护团队的长期耕耘，让本项目得以彻底告别老旧闭源驱动，在 `MT7916`、`MT7993`、`QCN6224`、`QCN9224` 上实现全开源无线管理与 NPU 硬件卸载协同。
-- **内置生态组件与主题作者**：感谢 **prpl Foundation（`prplMesh`）** 及 Andrei Ovcharenko 的原生 OpenWrt 打包工作提供的 EasyMesh 基础栈；感谢 **daeuniverse（`dae`）** 的 eBPF 透明代理实现；感谢 **`msd_lite`** 与 **`rtp2httpd`** 在 IPTV 组播转单播及快速换台（FCC）架构上的开源积累；感谢 **OpenAppFilter（OAF）** 在应用识别特征领域的探索，以及 **`luci-theme-design`**、**AeroWRT（`luci-theme-aerowrt`）** 与 **`luci-theme-argon`** 作者与维护者带来的现代 Web 界面体验。
+- **内置生态组件与主题作者**：感谢 **[@0x5826](https://github.com/0x5826)** 及 **[`0x5826/openwrt-packages-extras`](https://github.com/0x5826/openwrt-packages-extras)** 为 [`luci-app-flowproxy`](package/fxfall/luci-app-flowproxy/README.md) 提供的 `fw4` 旁路由透明分流、DNS 协同、故障切换与现代 LuCI 架构设计，以及 **[Netfilter / nftables](https://netfilter.org/)**、`iproute2`、`iputils`、`cURL` 与各公开 GeoIP / Chnroute / AdBlock 规则维护者；感谢 **prpl Foundation（`prplMesh`）** 及 Andrei Ovcharenko 的原生 OpenWrt 打包工作提供的 EasyMesh 基础栈；感谢 **`msd_lite`** 与 **`rtp2httpd`** 在 IPTV 组播转单播及快速换台（FCC）架构上的开源积累；感谢 **OpenAppFilter（OAF）** 在应用识别特征领域的探索，以及 **`luci-theme-design`**、**AeroWRT（`luci-theme-aerowrt`）** 与 **`luci-theme-argon`** 作者与维护者带来的现代 Web 界面体验。
 
 ### 2. 引导程序与硬件先行探索
 
