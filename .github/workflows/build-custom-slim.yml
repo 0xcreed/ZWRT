@@ -12,13 +12,8 @@ on:
           - both
           - g7615av5
           - g7615v2
-      g7615av5_bootweb:
-        description: 'Enable ZTE-BootWeb unified-UBI sysupgrade & zte-boot on G7615AV5'
-        required: false
-        default: true
-        type: boolean
-      g7615v2_initramfs:
-        description: 'Also build G7615V2 initramfs.itb (only needed for TTL+TFTP recovery)'
+      build_initramfs:
+        description: 'Also build initramfs.itb (needed for TTL+TFTP flashing or migrating off BootWeb)'
         required: false
         default: false
         type: boolean
@@ -37,7 +32,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build Custom Slim (${{ inputs.devices || 'both' }})
+    name: Build Native ZWRT Custom Slim (${{ inputs.devices || 'both' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 300
 
@@ -185,18 +180,25 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Build G7615V2 (Pure Upstream Custom Slim)
-        if: ${{ inputs.devices == 'both' || inputs.devices == 'g7615v2' || inputs.devices == '' }}
+      - name: Build Native Custom Slim Firmware
         run: |
           cd zwrt
           mkdir -p ../release_assets
 
-          if [ "${{ inputs.g7615v2_initramfs }}" = "true" ]; then
-            echo "=== Stage A1: Building G7615V2 compact initramfs.itb ==="
-            cat > .config <<'EOF'
+          DEVICES="${{ inputs.devices || 'both' }}"
+          BUILD_LIST=""
+          case "$DEVICES" in
+            both) BUILD_LIST="g7615av5 g7615v2" ;;
+            g7615av5) BUILD_LIST="g7615av5" ;;
+            g7615v2) BUILD_LIST="g7615v2" ;;
+          esac
+
+          write_initramfs_cfg() {
+            local dev="$1"
+            cat > .config <<EOF
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615v2=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_${dev}=y
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_TARGET_INITRAMFS_COMPRESSION_ZSTD=y
           # CONFIG_TARGET_ROOTFS_SQUASHFS is not set
@@ -205,164 +207,92 @@ jobs:
           # CONFIG_PACKAGE_cpufreq is not set
           # CONFIG_PACKAGE_luci-app-cpufreq is not set
           EOF
+          }
+
+          write_sysupgrade_cfg() {
+            local dev="$1"
+            cat > .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_${dev}=y
+          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
+          CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+
+          # Themes
+          CONFIG_PACKAGE_luci-theme-argon=y
+          CONFIG_PACKAGE_luci-app-argon-config=y
+          CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y
+          CONFIG_PACKAGE_luci-theme-winbox=y
+          CONFIG_PACKAGE_luci-theme-winbox-legacy=y
+          CONFIG_PACKAGE_luci-theme-winbox-addon-zwrt=y
+          CONFIG_PACKAGE_luci-theme-winbox-addon-lede=y
+
+          # Core networking & security
+          CONFIG_PACKAGE_luci-ssl-openssl=y
+          CONFIG_PACKAGE_kmod-tcp-bbr=y
+          CONFIG_PACKAGE_kmod-wireguard=y
+          CONFIG_PACKAGE_wireguard-tools=y
+          CONFIG_PACKAGE_luci-proto-wireguard=y
+          CONFIG_PACKAGE_luci-app-ddns=y
+          CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y
+          CONFIG_PACKAGE_ddns-scripts-cloudflare=y
+          CONFIG_PACKAGE_luci-app-upnp=y
+          CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
+          CONFIG_PACKAGE_luci-app-wol=y
+          CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
+
+          # CLI diagnostics & utilities
+          CONFIG_PACKAGE_bash=y
+          CONFIG_PACKAGE_unzip=y
+          CONFIG_PACKAGE_coreutils-timeout=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_htop=y
+          CONFIG_PACKAGE_iperf3=y
+          CONFIG_PACKAGE_openssh-sftp-server=y
+          CONFIG_PACKAGE_nano=y
+          CONFIG_PACKAGE_kmod-inet-diag=y
+          CONFIG_PACKAGE_ucode-mod-socket=y
+          CONFIG_PACKAGE_ss=y
+
+          # ZRAM
+          CONFIG_PACKAGE_zram-swap=y
+          CONFIG_PACKAGE_kmod-zram=y
+
+          # Explicitly disable unwanted packages
+          # CONFIG_PACKAGE_cpufreq is not set
+          # CONFIG_PACKAGE_luci-app-cpufreq is not set
+          # CONFIG_PACKAGE_luci-i18n-cpufreq-zh-cn is not set
+          # CONFIG_PACKAGE_fwupdate is not set
+          # CONFIG_PACKAGE_luci-app-fwupdate is not set
+          # CONFIG_PACKAGE_luci-app-vlmcsd is not set
+          # CONFIG_PACKAGE_vlmcsd is not set
+          EOF
+          }
+
+          for DEV in $BUILD_LIST; do
+            if [ "${{ inputs.build_initramfs }}" = "true" ]; then
+              echo "=== Building ${DEV} compact initramfs.itb ==="
+              write_initramfs_cfg "$DEV"
+              make defconfig
+              make download -j"$(nproc)"
+              (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
+              make -j"$(nproc)" < /dev/null
+              cp -v bin/targets/zte/zx279133/*${DEV}*initramfs*.itb "../release_assets/zwrt-${DEV}-initramfs.itb"
+            fi
+
+            echo "=== Building ${DEV} Native Custom Slim sysupgrade.bin ==="
+            write_sysupgrade_cfg "$DEV"
             make defconfig
+            rm -f bin/targets/zte/zx279133/*${DEV}*squashfs* bin/targets/zte/zx279133/*${DEV}*.manifest
             make download -j"$(nproc)"
             (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
             make -j"$(nproc)" < /dev/null
-            cp -v bin/targets/zte/zx279133/*g7615v2*initramfs*.itb ../release_assets/zwrt-g7615v2-initramfs.itb
-          fi
+            cp -v bin/targets/zte/zx279133/*${DEV}*squashfs-sysupgrade.bin "../release_assets/zwrt-${DEV}-custom-squashfs-sysupgrade.bin"
+            cp -v bin/targets/zte/zx279133/*${DEV}*.manifest "../release_assets/zwrt-${DEV}-custom.manifest"
+          done
 
-          echo "=== Stage A2: Building G7615V2 Custom Slim sysupgrade.bin ==="
-          cat > .config <<'EOF'
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615v2=y
-          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
-          CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024
-          CONFIG_DEVEL=y
-          CONFIG_CCACHE=y
-
-          # Themes
-          CONFIG_PACKAGE_luci-theme-argon=y
-          CONFIG_PACKAGE_luci-app-argon-config=y
-          CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y
-          CONFIG_PACKAGE_luci-theme-winbox=y
-          CONFIG_PACKAGE_luci-theme-winbox-legacy=y
-          CONFIG_PACKAGE_luci-theme-winbox-addon-zwrt=y
-          CONFIG_PACKAGE_luci-theme-winbox-addon-lede=y
-
-          # Core networking & security
-          CONFIG_PACKAGE_luci-ssl-openssl=y
-          CONFIG_PACKAGE_kmod-tcp-bbr=y
-          CONFIG_PACKAGE_kmod-wireguard=y
-          CONFIG_PACKAGE_wireguard-tools=y
-          CONFIG_PACKAGE_luci-proto-wireguard=y
-          CONFIG_PACKAGE_luci-app-ddns=y
-          CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y
-          CONFIG_PACKAGE_ddns-scripts-cloudflare=y
-          CONFIG_PACKAGE_luci-app-upnp=y
-          CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
-          CONFIG_PACKAGE_luci-app-wol=y
-          CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
-
-          # CLI diagnostics & utilities
-          CONFIG_PACKAGE_bash=y
-          CONFIG_PACKAGE_unzip=y
-          CONFIG_PACKAGE_coreutils-timeout=y
-          CONFIG_PACKAGE_curl=y
-          CONFIG_PACKAGE_htop=y
-          CONFIG_PACKAGE_iperf3=y
-          CONFIG_PACKAGE_openssh-sftp-server=y
-          CONFIG_PACKAGE_nano=y
-          CONFIG_PACKAGE_kmod-inet-diag=y
-          CONFIG_PACKAGE_ucode-mod-socket=y
-          CONFIG_PACKAGE_ss=y
-
-          # ZRAM
-          CONFIG_PACKAGE_zram-swap=y
-          CONFIG_PACKAGE_kmod-zram=y
-
-          # Explicitly disable unwanted packages
-          # CONFIG_PACKAGE_cpufreq is not set
-          # CONFIG_PACKAGE_luci-app-cpufreq is not set
-          # CONFIG_PACKAGE_luci-i18n-cpufreq-zh-cn is not set
-          # CONFIG_PACKAGE_fwupdate is not set
-          # CONFIG_PACKAGE_luci-app-fwupdate is not set
-          # CONFIG_PACKAGE_luci-app-vlmcsd is not set
-          # CONFIG_PACKAGE_vlmcsd is not set
-          EOF
-
-          make defconfig
-          rm -f bin/targets/zte/zx279133/*g7615v2*squashfs* bin/targets/zte/zx279133/*g7615v2*.manifest
-          make download -j"$(nproc)"
-          (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
-          make -j"$(nproc)" < /dev/null
-
-          cp -v bin/targets/zte/zx279133/*g7615v2*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615v2-custom-squashfs-sysupgrade.bin
-          cp -v bin/targets/zte/zx279133/*g7615v2*.manifest ../release_assets/zwrt-g7615v2-custom.manifest
-
-      - name: Build G7615AV5 (Upstream Custom Slim + Optional BootWeb)
-        if: ${{ inputs.devices == 'both' || inputs.devices == 'g7615av5' || inputs.devices == '' }}
-        run: |
-          cd zwrt
-          mkdir -p ../release_assets
-
-          echo "=== Stage B: Building G7615AV5 Custom Slim sysupgrade.bin ==="
-          cat > .config <<'EOF'
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615av5=y
-          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
-          CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024
-          CONFIG_DEVEL=y
-          CONFIG_CCACHE=y
-
-          # Themes
-          CONFIG_PACKAGE_luci-theme-argon=y
-          CONFIG_PACKAGE_luci-app-argon-config=y
-          CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y
-          CONFIG_PACKAGE_luci-theme-winbox=y
-          CONFIG_PACKAGE_luci-theme-winbox-legacy=y
-          CONFIG_PACKAGE_luci-theme-winbox-addon-zwrt=y
-          CONFIG_PACKAGE_luci-theme-winbox-addon-lede=y
-
-          # Core networking & security
-          CONFIG_PACKAGE_luci-ssl-openssl=y
-          CONFIG_PACKAGE_kmod-tcp-bbr=y
-          CONFIG_PACKAGE_kmod-wireguard=y
-          CONFIG_PACKAGE_wireguard-tools=y
-          CONFIG_PACKAGE_luci-proto-wireguard=y
-          CONFIG_PACKAGE_luci-app-ddns=y
-          CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y
-          CONFIG_PACKAGE_ddns-scripts-cloudflare=y
-          CONFIG_PACKAGE_luci-app-upnp=y
-          CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
-          CONFIG_PACKAGE_luci-app-wol=y
-          CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
-
-          # CLI diagnostics & utilities
-          CONFIG_PACKAGE_bash=y
-          CONFIG_PACKAGE_unzip=y
-          CONFIG_PACKAGE_coreutils-timeout=y
-          CONFIG_PACKAGE_curl=y
-          CONFIG_PACKAGE_htop=y
-          CONFIG_PACKAGE_iperf3=y
-          CONFIG_PACKAGE_openssh-sftp-server=y
-          CONFIG_PACKAGE_nano=y
-          CONFIG_PACKAGE_kmod-inet-diag=y
-          CONFIG_PACKAGE_ucode-mod-socket=y
-          CONFIG_PACKAGE_ss=y
-
-          # ZRAM
-          CONFIG_PACKAGE_zram-swap=y
-          CONFIG_PACKAGE_kmod-zram=y
-
-          # Explicitly disable unwanted packages
-          # CONFIG_PACKAGE_cpufreq is not set
-          # CONFIG_PACKAGE_luci-app-cpufreq is not set
-          # CONFIG_PACKAGE_luci-i18n-cpufreq-zh-cn is not set
-          # CONFIG_PACKAGE_fwupdate is not set
-          # CONFIG_PACKAGE_luci-app-fwupdate is not set
-          # CONFIG_PACKAGE_luci-app-vlmcsd is not set
-          # CONFIG_PACKAGE_vlmcsd is not set
-          EOF
-
-          make defconfig
-          rm -f bin/targets/zte/zx279133/*g7615av5*squashfs* bin/targets/zte/zx279133/*g7615av5*.manifest
-          make download -j"$(nproc)"
-
-          if [ "${{ inputs.g7615av5_bootweb != false }}" = "true" ]; then
-            echo "Applying ZTE-BootWeb unified-UBI & zte-boot support from 0xcreed/ZWRT-G7615AV5..."
-            rm -rf ../toolkit
-            git clone --depth 1 https://github.com/0xcreed/ZWRT-G7615AV5.git ../toolkit
-            bash ../toolkit/scripts/apply_bootweb_support.sh --with-userland .
-          fi
-
-          (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
-          make -j"$(nproc)" < /dev/null
-
-          cp -v bin/targets/zte/zx279133/*g7615av5*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615av5-custom-squashfs-sysupgrade.bin
-          cp -v bin/targets/zte/zx279133/*g7615av5*.manifest ../release_assets/zwrt-g7615av5-custom.manifest
           CCACHE_DIR="$PWD/.ccache" ccache -s || true
 
       - name: Save dl/ source downloads
@@ -399,7 +329,7 @@ jobs:
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: zwrt-custom-${{ inputs.devices || 'both' }}-${{ env.UPSTREAM_SHA }}
+          name: zwrt-native-custom-${{ inputs.devices || 'both' }}-${{ env.UPSTREAM_SHA }}
           path: release_assets/*
           retention-days: 30
 
@@ -412,17 +342,16 @@ jobs:
           DEV="${{ inputs.devices || 'both' }}"
           if [ "$DEV" = "both" ]; then
             TAG="v$(date -u +%Y.%m.%d)-${UPSTREAM_SHA}-custom"
-            TITLE="ZWRT G7615AV5 & G7615V2 Custom Slim ${TAG}"
+            TITLE="ZWRT Native G7615AV5 & G7615V2 Custom Slim ${TAG}"
           else
             TAG="v$(date -u +%Y.%m.%d)-${UPSTREAM_SHA}-${DEV}"
-            TITLE="ZWRT ${DEV^^} Custom Slim ${TAG}"
+            TITLE="ZWRT Native ${DEV^^} Custom Slim ${TAG}"
           fi
           NOTES=$(cat <<EOF
           ## ${TITLE}
 
           - **源码基线**：\`${{ github.repository }}@${UPSTREAM_SHA}\` (${UPSTREAM_MSG})
-          - **编译目标**：\`${DEV}\`
-          - **G7615AV5 BootWeb 兼容**：\`${{ inputs.g7615av5_bootweb != false }}\`（统一 185 MiB UBI 在线 \`sysupgrade\` + 内置 \`zte-boot\`）
+          - **编译目标**：\`${DEV}\`（100% 原生 ZWRT 分区布局，不含 BootWeb）
           - **保留插件**：Argon 主题、WinBox 主题、LuCI HTTPS、TCP BBR、WireGuard（含内核 flowtable 软件快转）、Cloudflare DDNS、UPnP、WOL、CLI 运维工具（curl/htop/iperf3/nano/ss/sftp-server/bash/unzip）、ZRAM（\`lzo-rle\`）
           - **已精简移除**：cpufreq、fwupdate、vlmcsd、vsftpd、samba4、diskman、filetransfer、ttyd、ramfree、usteer、iptv、openvpn、prism、flowproxy、lumen、zte-audit、zmeshd
           EOF
@@ -430,5 +359,7 @@ jobs:
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release_assets/* --clobber
           else
-            gh release create "${TAG}" release_assets/*               --title "${TITLE}"               --notes "${NOTES}"
+            gh release create "${TAG}" release_assets/* \
+              --title "${TITLE}" \
+              --notes "${NOTES}"
           fi
