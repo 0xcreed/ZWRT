@@ -106,9 +106,9 @@ jobs:
             zwrt/staging_dir/host
             zwrt/staging_dir/hostpkg
             zwrt/staging_dir/toolchain-*
-          key: zwrt-toolchain-zx279133-${{ hashFiles('zwrt/tools/**', 'zwrt/toolchain/**', 'zwrt/include/toolchain-build.mk') }}
+          key: zwrt-toolchain-v2-zx279133-${{ hashFiles('zwrt/tools/**', 'zwrt/toolchain/**', 'zwrt/include/toolchain-build.mk') }}
           restore-keys: |
-            zwrt-toolchain-zx279133-
+            zwrt-toolchain-v2-zx279133-
 
       - name: Configure ccache & refresh toolchain stamps
         run: |
@@ -271,14 +271,23 @@ jobs:
           EOF
           }
 
+          ensure_toolchain() {
+            if ! compgen -G "staging_dir/toolchain-*/bin/aarch64-openwrt-linux-*-gcc" >/dev/null; then
+              echo "=== Building host tools & cross-toolchain ==="
+              make tools/install -j"$(nproc)" < /dev/null || make tools/install -j1 V=s < /dev/null
+              make toolchain/install -j"$(nproc)" < /dev/null || make toolchain/install -j1 V=s < /dev/null
+            fi
+          }
+
           for DEV in $BUILD_LIST; do
             if [ "${{ inputs.build_initramfs }}" = "true" ]; then
               echo "=== Building ${DEV} compact initramfs.itb ==="
               write_initramfs_cfg "$DEV"
               make defconfig
               make download -j"$(nproc)"
-              (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
-              make -j"$(nproc)" < /dev/null
+              ensure_toolchain
+              (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j1 V=s < /dev/null
+              make -j"$(nproc)" < /dev/null || make -j1 V=s < /dev/null
               cp -v bin/targets/zte/zx279133/*${DEV}*initramfs*.itb "../release_assets/zwrt-${DEV}-initramfs.itb"
             fi
 
@@ -287,8 +296,9 @@ jobs:
             make defconfig
             rm -f bin/targets/zte/zx279133/*${DEV}*squashfs* bin/targets/zte/zx279133/*${DEV}*.manifest
             make download -j"$(nproc)"
-            (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
-            make -j"$(nproc)" < /dev/null
+            ensure_toolchain
+            (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j1 V=s < /dev/null
+            make -j"$(nproc)" < /dev/null || make -j1 V=s < /dev/null
             cp -v bin/targets/zte/zx279133/*${DEV}*squashfs-sysupgrade.bin "../release_assets/zwrt-${DEV}-custom-squashfs-sysupgrade.bin"
             cp -v bin/targets/zte/zx279133/*${DEV}*.manifest "../release_assets/zwrt-${DEV}-custom.manifest"
           done
@@ -303,14 +313,14 @@ jobs:
           key: ${{ steps.cache-dl.outputs.cache-primary-key }}
 
       - name: Save ccache compiler cache
-        if: ${{ always() && steps.cache-ccache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && steps.cache-ccache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: zwrt/.ccache
           key: ${{ steps.cache-ccache.outputs.cache-primary-key }}
 
       - name: Save host tools & cross-toolchain
-        if: ${{ always() && steps.cache-toolchain.outputs.cache-hit != 'true' }}
+        if: ${{ success() && steps.cache-toolchain.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
