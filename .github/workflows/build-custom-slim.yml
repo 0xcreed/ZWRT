@@ -1,0 +1,434 @@
+name: Build Custom Slim ZWRT (G7615AV5 & G7615V2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      devices:
+        description: 'Target device(s) to build'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - g7615av5
+          - g7615v2
+      g7615av5_bootweb:
+        description: 'Enable ZTE-BootWeb unified-UBI sysupgrade & zte-boot on G7615AV5'
+        required: false
+        default: true
+        type: boolean
+      g7615v2_initramfs:
+        description: 'Also build G7615V2 initramfs.itb (only needed for TTL+TFTP recovery)'
+        required: false
+        default: false
+        type: boolean
+      publish_release:
+        description: 'Publish GitHub Release with built firmware'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-custom-slim-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Custom Slim (${{ inputs.devices || 'both' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+
+    steps:
+      - name: Checkout ZWRT source
+        uses: actions/checkout@v4
+        with:
+          path: zwrt
+
+      - name: Record source metadata
+        run: |
+          cd zwrt
+          SHORT_SHA=$(git rev-parse --short=10 HEAD)
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          echo "UPSTREAM_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
+          echo "UPSTREAM_MSG=${COMMIT_MSG}" >> "$GITHUB_ENV"
+          echo "Building ${{ github.repository }}@${SHORT_SHA}: ${COMMIT_MSG}"
+
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install ZWRT build dependencies
+        run: |
+          sudo apt-get update -y
+          PKGS=(
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential
+            bzip2 ccache clang cmake cpio curl device-tree-compiler fastjar flex gawk gettext
+            git gnutls-dev gperf haveged help2man intltool libelf-dev libglib2.0-dev
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools
+            subversion swig texinfo unzip vim wget xmlto xxd zlib1g-dev zstd file
+            gcc-multilib g++-multilib lib32gcc-s1 libc6-dev-i386
+          )
+          AVAIL=()
+          for p in "${PKGS[@]}"; do
+            if apt-cache show "$p" >/dev/null 2>&1; then
+              AVAIL+=("$p")
+            fi
+          done
+          sudo apt-get install -y "${AVAIL[@]}"
+
+      - name: Restore dl/ source downloads
+        id: cache-dl
+        uses: actions/cache/restore@v4
+        with:
+          path: zwrt/dl
+          key: zwrt-dl-zx279133-${{ hashFiles('zwrt/feeds.conf.default') }}
+          restore-keys: |
+            zwrt-dl-zx279133-
+
+      - name: Restore ccache compiler cache
+        id: cache-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: zwrt/.ccache
+          key: zwrt-ccache-zx279133-${{ env.UPSTREAM_SHA }}
+          restore-keys: |
+            zwrt-ccache-zx279133-
+
+      - name: Restore host tools & cross-toolchain
+        id: cache-toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zwrt/staging_dir/host
+            zwrt/staging_dir/hostpkg
+            zwrt/staging_dir/toolchain-*
+          key: zwrt-toolchain-zx279133-${{ hashFiles('zwrt/tools/**', 'zwrt/toolchain/**', 'zwrt/include/toolchain-build.mk') }}
+          restore-keys: |
+            zwrt-toolchain-zx279133-
+
+      - name: Configure ccache & refresh toolchain stamps
+        run: |
+          mkdir -p zwrt/.ccache
+          CCACHE_DIR="$PWD/zwrt/.ccache" ccache -M 2G
+          CCACHE_DIR="$PWD/zwrt/.ccache" ccache -z
+          if [ "${{ steps.cache-toolchain.outputs.cache-hit }}" = "true" ]; then
+            echo "Toolchain cache hit! Refreshing stamp timestamps..."
+            find zwrt/staging_dir/host/stamp zwrt/staging_dir/toolchain-*/stamp -type f -exec touch {} + 2>/dev/null || true
+          fi
+
+      - name: Prepare feeds, WinBox theme & first-boot tuning
+        run: |
+          cd zwrt
+
+          # Bundle luci-theme-winbox (+ ZWRT/LEDE addons) without changing default theme
+          rm -rf package/luci-theme-winbox
+          git clone --depth 1 https://github.com/LianZiZhou/luci-theme-winbox.git package/luci-theme-winbox
+          rm -rf package/luci-theme-winbox/.git package/luci-theme-winbox/screenshots package/luci-theme-winbox/.re
+          mkdir -p package/luci-theme-winbox/root/etc/uci-defaults
+          cat > package/luci-theme-winbox/root/etc/uci-defaults/30_luci-theme-winbox <<'WBEOF'
+          #!/bin/sh
+          if [ "$(uci -q get luci.themes.WinBox)" != "/luci-static/winbox" ]; then
+          	uci set luci.themes.WinBox=/luci-static/winbox
+          	uci commit luci
+          fi
+          exit 0
+          WBEOF
+          chmod 0755 package/luci-theme-winbox/root/etc/uci-defaults/30_luci-theme-winbox
+
+          # First-boot tuning: ZRAM lzo-rle + domestic NTP servers + LAN NTP redirect
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/95-zwrt-custom-tuning <<'TUNEOF'
+          #!/bin/sh
+          if uci -q get system.@system[0] >/dev/null; then
+          	uci set system.@system[0].zram_comp_algo='lzo-rle'
+          fi
+          if uci -q get system.ntp >/dev/null; then
+          	uci set system.ntp.enabled='1'
+          	uci set system.ntp.enable_server='1'
+          	uci -q delete system.ntp.server
+          	uci add_list system.ntp.server='ntp.aliyun.com'
+          	uci add_list system.ntp.server='ntp.tencent.com'
+          	uci add_list system.ntp.server='ntp.ntsc.ac.cn'
+          	uci add_list system.ntp.server='cn.ntp.org.cn'
+          fi
+          uci commit system
+          if uci -q get firewall.@defaults[0] >/dev/null; then
+          	uci -q delete firewall.zwrt_ntp_hijack
+          	uci set firewall.zwrt_ntp_hijack='redirect'
+          	uci set firewall.zwrt_ntp_hijack.name='ZWRT-LAN-NTP-Redirect'
+          	uci set firewall.zwrt_ntp_hijack.src='lan'
+          	uci set firewall.zwrt_ntp_hijack.proto='udp'
+          	uci set firewall.zwrt_ntp_hijack.src_dport='123'
+          	uci set firewall.zwrt_ntp_hijack.dest_port='123'
+          	uci set firewall.zwrt_ntp_hijack.target='DNAT'
+          	uci set firewall.zwrt_ntp_hijack.family='any'
+          	uci commit firewall
+          fi
+          exit 0
+          TUNEOF
+          chmod 0755 files/etc/uci-defaults/95-zwrt-custom-tuning
+
+          # Add third feed for luci-app-argon-config
+          if ! grep -q '^src-git third ' feeds.conf.default; then
+            echo 'src-git third https://github.com/jjm2473/openwrt-third.git;main' >> feeds.conf.default
+          fi
+
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Build G7615V2 (Pure Upstream Custom Slim)
+        if: ${{ inputs.devices == 'both' || inputs.devices == 'g7615v2' || inputs.devices == '' }}
+        run: |
+          cd zwrt
+          mkdir -p ../release_assets
+
+          if [ "${{ inputs.g7615v2_initramfs }}" = "true" ]; then
+            echo "=== Stage A1: Building G7615V2 compact initramfs.itb ==="
+            cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615v2=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_TARGET_INITRAMFS_COMPRESSION_ZSTD=y
+          # CONFIG_TARGET_ROOTFS_SQUASHFS is not set
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          # CONFIG_PACKAGE_cpufreq is not set
+          # CONFIG_PACKAGE_luci-app-cpufreq is not set
+          EOF
+            make defconfig
+            make download -j"$(nproc)"
+            (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
+            make -j"$(nproc)" < /dev/null
+            cp -v bin/targets/zte/zx279133/*g7615v2*initramfs*.itb ../release_assets/zwrt-g7615v2-initramfs.itb
+          fi
+
+          echo "=== Stage A2: Building G7615V2 Custom Slim sysupgrade.bin ==="
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615v2=y
+          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
+          CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+
+          # Themes
+          CONFIG_PACKAGE_luci-theme-argon=y
+          CONFIG_PACKAGE_luci-app-argon-config=y
+          CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y
+          CONFIG_PACKAGE_luci-theme-winbox=y
+          CONFIG_PACKAGE_luci-theme-winbox-legacy=y
+          CONFIG_PACKAGE_luci-theme-winbox-addon-zwrt=y
+          CONFIG_PACKAGE_luci-theme-winbox-addon-lede=y
+
+          # Core networking & security
+          CONFIG_PACKAGE_luci-ssl-openssl=y
+          CONFIG_PACKAGE_kmod-tcp-bbr=y
+          CONFIG_PACKAGE_kmod-wireguard=y
+          CONFIG_PACKAGE_wireguard-tools=y
+          CONFIG_PACKAGE_luci-proto-wireguard=y
+          CONFIG_PACKAGE_luci-app-ddns=y
+          CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y
+          CONFIG_PACKAGE_ddns-scripts-cloudflare=y
+          CONFIG_PACKAGE_luci-app-upnp=y
+          CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
+          CONFIG_PACKAGE_luci-app-wol=y
+          CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
+
+          # CLI diagnostics & utilities
+          CONFIG_PACKAGE_bash=y
+          CONFIG_PACKAGE_unzip=y
+          CONFIG_PACKAGE_coreutils-timeout=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_htop=y
+          CONFIG_PACKAGE_iperf3=y
+          CONFIG_PACKAGE_openssh-sftp-server=y
+          CONFIG_PACKAGE_nano=y
+          CONFIG_PACKAGE_kmod-inet-diag=y
+          CONFIG_PACKAGE_ucode-mod-socket=y
+          CONFIG_PACKAGE_ss=y
+
+          # ZRAM
+          CONFIG_PACKAGE_zram-swap=y
+          CONFIG_PACKAGE_kmod-zram=y
+
+          # Explicitly disable unwanted packages
+          # CONFIG_PACKAGE_cpufreq is not set
+          # CONFIG_PACKAGE_luci-app-cpufreq is not set
+          # CONFIG_PACKAGE_luci-i18n-cpufreq-zh-cn is not set
+          # CONFIG_PACKAGE_fwupdate is not set
+          # CONFIG_PACKAGE_luci-app-fwupdate is not set
+          # CONFIG_PACKAGE_luci-app-vlmcsd is not set
+          # CONFIG_PACKAGE_vlmcsd is not set
+          EOF
+
+          make defconfig
+          rm -f bin/targets/zte/zx279133/*g7615v2*squashfs* bin/targets/zte/zx279133/*g7615v2*.manifest
+          make download -j"$(nproc)"
+          (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
+          make -j"$(nproc)" < /dev/null
+
+          cp -v bin/targets/zte/zx279133/*g7615v2*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615v2-custom-squashfs-sysupgrade.bin
+          cp -v bin/targets/zte/zx279133/*g7615v2*.manifest ../release_assets/zwrt-g7615v2-custom.manifest
+
+      - name: Build G7615AV5 (Upstream Custom Slim + Optional BootWeb)
+        if: ${{ inputs.devices == 'both' || inputs.devices == 'g7615av5' || inputs.devices == '' }}
+        run: |
+          cd zwrt
+          mkdir -p ../release_assets
+
+          echo "=== Stage B: Building G7615AV5 Custom Slim sysupgrade.bin ==="
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615av5=y
+          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
+          CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+
+          # Themes
+          CONFIG_PACKAGE_luci-theme-argon=y
+          CONFIG_PACKAGE_luci-app-argon-config=y
+          CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y
+          CONFIG_PACKAGE_luci-theme-winbox=y
+          CONFIG_PACKAGE_luci-theme-winbox-legacy=y
+          CONFIG_PACKAGE_luci-theme-winbox-addon-zwrt=y
+          CONFIG_PACKAGE_luci-theme-winbox-addon-lede=y
+
+          # Core networking & security
+          CONFIG_PACKAGE_luci-ssl-openssl=y
+          CONFIG_PACKAGE_kmod-tcp-bbr=y
+          CONFIG_PACKAGE_kmod-wireguard=y
+          CONFIG_PACKAGE_wireguard-tools=y
+          CONFIG_PACKAGE_luci-proto-wireguard=y
+          CONFIG_PACKAGE_luci-app-ddns=y
+          CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y
+          CONFIG_PACKAGE_ddns-scripts-cloudflare=y
+          CONFIG_PACKAGE_luci-app-upnp=y
+          CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
+          CONFIG_PACKAGE_luci-app-wol=y
+          CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
+
+          # CLI diagnostics & utilities
+          CONFIG_PACKAGE_bash=y
+          CONFIG_PACKAGE_unzip=y
+          CONFIG_PACKAGE_coreutils-timeout=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_htop=y
+          CONFIG_PACKAGE_iperf3=y
+          CONFIG_PACKAGE_openssh-sftp-server=y
+          CONFIG_PACKAGE_nano=y
+          CONFIG_PACKAGE_kmod-inet-diag=y
+          CONFIG_PACKAGE_ucode-mod-socket=y
+          CONFIG_PACKAGE_ss=y
+
+          # ZRAM
+          CONFIG_PACKAGE_zram-swap=y
+          CONFIG_PACKAGE_kmod-zram=y
+
+          # Explicitly disable unwanted packages
+          # CONFIG_PACKAGE_cpufreq is not set
+          # CONFIG_PACKAGE_luci-app-cpufreq is not set
+          # CONFIG_PACKAGE_luci-i18n-cpufreq-zh-cn is not set
+          # CONFIG_PACKAGE_fwupdate is not set
+          # CONFIG_PACKAGE_luci-app-fwupdate is not set
+          # CONFIG_PACKAGE_luci-app-vlmcsd is not set
+          # CONFIG_PACKAGE_vlmcsd is not set
+          EOF
+
+          make defconfig
+          rm -f bin/targets/zte/zx279133/*g7615av5*squashfs* bin/targets/zte/zx279133/*g7615av5*.manifest
+          make download -j"$(nproc)"
+
+          if [ "${{ inputs.g7615av5_bootweb != false }}" = "true" ]; then
+            echo "Applying ZTE-BootWeb unified-UBI & zte-boot support from 0xcreed/ZWRT-G7615AV5..."
+            rm -rf ../toolkit
+            git clone --depth 1 https://github.com/0xcreed/ZWRT-G7615AV5.git ../toolkit
+            bash ../toolkit/scripts/apply_bootweb_support.sh --with-userland .
+          fi
+
+          (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
+          make -j"$(nproc)" < /dev/null
+
+          cp -v bin/targets/zte/zx279133/*g7615av5*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615av5-custom-squashfs-sysupgrade.bin
+          cp -v bin/targets/zte/zx279133/*g7615av5*.manifest ../release_assets/zwrt-g7615av5-custom.manifest
+          CCACHE_DIR="$PWD/.ccache" ccache -s || true
+
+      - name: Save dl/ source downloads
+        if: ${{ always() && steps.cache-dl.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: zwrt/dl
+          key: ${{ steps.cache-dl.outputs.cache-primary-key }}
+
+      - name: Save ccache compiler cache
+        if: ${{ always() && steps.cache-ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: zwrt/.ccache
+          key: ${{ steps.cache-ccache.outputs.cache-primary-key }}
+
+      - name: Save host tools & cross-toolchain
+        if: ${{ always() && steps.cache-toolchain.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            zwrt/staging_dir/host
+            zwrt/staging_dir/hostpkg
+            zwrt/staging_dir/toolchain-*
+          key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release_assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-custom-${{ inputs.devices || 'both' }}-${{ env.UPSTREAM_SHA }}
+          path: release_assets/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release != false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          DEV="${{ inputs.devices || 'both' }}"
+          if [ "$DEV" = "both" ]; then
+            TAG="v$(date -u +%Y.%m.%d)-${UPSTREAM_SHA}-custom"
+            TITLE="ZWRT G7615AV5 & G7615V2 Custom Slim ${TAG}"
+          else
+            TAG="v$(date -u +%Y.%m.%d)-${UPSTREAM_SHA}-${DEV}"
+            TITLE="ZWRT ${DEV^^} Custom Slim ${TAG}"
+          fi
+          NOTES=$(cat <<EOF
+          ## ${TITLE}
+
+          - **源码基线**：\`${{ github.repository }}@${UPSTREAM_SHA}\` (${UPSTREAM_MSG})
+          - **编译目标**：\`${DEV}\`
+          - **G7615AV5 BootWeb 兼容**：\`${{ inputs.g7615av5_bootweb != false }}\`（统一 185 MiB UBI 在线 \`sysupgrade\` + 内置 \`zte-boot\`）
+          - **保留插件**：Argon 主题、WinBox 主题、LuCI HTTPS、TCP BBR、WireGuard（含内核 flowtable 软件快转）、Cloudflare DDNS、UPnP、WOL、CLI 运维工具（curl/htop/iperf3/nano/ss/sftp-server/bash/unzip）、ZRAM（\`lzo-rle\`）
+          - **已精简移除**：cpufreq、fwupdate、vlmcsd、vsftpd、samba4、diskman、filetransfer、ttyd、ramfree、usteer、iptv、openvpn、prism、flowproxy、lumen、zte-audit、zmeshd
+          EOF
+          )
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release_assets/* --clobber
+          else
+            gh release create "${TAG}" release_assets/*               --title "${TITLE}"               --notes "${NOTES}"
+          fi
