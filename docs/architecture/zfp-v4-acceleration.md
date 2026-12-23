@@ -69,6 +69,7 @@ ZWRT v4.0（`next` 主线）围绕 **L1 `nf_flow_table` → L2 `fnoffload.ko` �
 | **`zfp-mesh`** / **`zfp-fttr`** | Zone E2A (`11180..11195`, `11316..11327`) | FTTR `UNI56` 上下行快转（`zfp-fttr` 12 槽）与 802.11s / 4-addr WDS Mesh 回程快转 | 伴随桥 FTTR / Mesh 场景按需启用 |
 | **`zfp-fttr-l2hp`** / **`zfp-fttr-hp`** / **`zfp-fttr-hp-miss`** | Zone E2A (`11384..11391`, `11392..11403`, `11404..11411`, 28 槽) + `zfp-fttr` `11321`/`11322` 与 `zfp-l2b` `5457`/`5598` 钩子 | 上行硬件转发期间带水平分割的从猫互访（UNI56 → UNI56）二层硬件转发 | 随 `fttr_up_hw` 动态装卸与擦除 |
 | **`zfp-fttr-gem-tail`** / **`zfp-fttr-roam`** | Zone E2A (`11412..11419`, `11420..11427`, 16 槽) + 活跃 RX Hash 尾块与 `zfp-x2g5-in` `11131` 钩子 | 保留 FTTR 入向 GEM 透传至 CPU 并检测客户端跨从猫漫游 | 随 `fttr_up_hw` 动态装卸与擦除 |
+| **`zfp-fttr-mcgem`** | Zone E2A (`11672..11679`, 8 槽) + `zfp-fttr` `11325` 钩子 | 为发往 UNI 56 的硬件组播副本打上 `fttr_mc_gem`（`0x0ffd`），广播仍走 `0x0ffe` | 随 `fttr_mc_gem` 动态装卸与擦除 |
 | **`zfp-tun`** | Zone E2B (`11800..11855`, 56 槽) | 双栈 Fake-IP Bit-Trie 硬件分流钩子，联动 `kmod-npu-tun` XDP 直通 | `ZX279133` 动态启停（停用刷回 `IDLE`）；**`ZX279132` 按设计省略硬件位树** |
 | **`zfp-frag`** | Zone E2B (`11856..11867`, 12 槽) | 非分片 L3 标记与硬件 MTU 检查协同 | `ZX279133` / `ZX279132` 默认启用 |
 | **`zfp-tun-class`** | Zone E2B (`11868..11879`, 12 槽) | 可选全端口 TCP TUN 旁路硬件预分类（`META3 BIT(27)`） | 默认关闭；`tun_classify=1` 时随 `zfp-tun` 启停 |
