@@ -791,6 +791,24 @@ static void fill_radio_htmode(struct zmesh_radio_ir *r, uint16_t mtype)
 	(void)snprintf(r->htmode, sizeof(r->htmode), "%s%u", pfx, (unsigned)r->bw_mhz);
 }
 
+/* Stock ZTE agents put a name of the band in place of the radio's RUID */
+static bool zte_ruid_band(const uint8_t ruid[6], uint8_t *band)
+{
+	if (memcmp(ruid, "MAP24G", 6U) == 0) {
+		*band = 0U;
+		return true;
+	}
+	if (memcmp(ruid, "MAP5GL", 6U) == 0 || memcmp(ruid, "MAP5GH", 6U) == 0) {
+		*band = 1U;
+		return true;
+	}
+	if (memcmp(ruid, "MAP6EG", 6U) == 0) {
+		*band = 2U;
+		return true;
+	}
+	return false;
+}
+
 void zmesh_1905_extract_topo_tlvs(const struct zmesh_tlv_index *tlvs,
 				  struct zmesh_node_ir *node)
 {
@@ -815,8 +833,12 @@ void zmesh_1905_extract_topo_tlvs(const struct zmesh_tlv_index *tlvs,
 				uint8_t bi;
 				struct zmesh_radio_ir *r = find_or_add_radio(node, ruid);
 				pos += 7U;
-				if (r)
+				if (r) {
+					uint8_t ruid_band = 0U;
 					r->present = true;
+					if (zte_ruid_band(ruid, &ruid_band))
+						r->band = ruid_band;
+				}
 				for (bi = 0U; bi < nbss && pos + 7U <= t->len; ++bi) {
 					const uint8_t *bssid = t->val + pos;
 					uint8_t slen = t->val[pos + 6U];
@@ -879,6 +901,7 @@ void zmesh_1905_extract_topo_tlvs(const struct zmesh_tlv_index *tlvs,
 					break;
 				if (mtype >= 0x0100U && mtype <= 0x010FU) {
 					uint8_t det_band = 1U;
+					bool band_known = true;
 					uint8_t det_ch = 0U;
 					uint16_t det_bw = 0U;
 					struct zmesh_radio_ir *r = NULL;
@@ -889,6 +912,8 @@ void zmesh_1905_extract_topo_tlvs(const struct zmesh_tlv_index *tlvs,
 					else if (mtype == 0x0102U || mtype == 0x0104U ||
 						 mtype == 0x0105U)
 						det_band = 1U;
+					else /* 802.11ax and newer run on any band */
+						band_known = false;
 					if (mlen >= 10U) {
 						uint8_t bw_code = t->val[pos + 7U];
 						det_ch = t->val[pos + 8U];
@@ -897,8 +922,10 @@ void zmesh_1905_extract_topo_tlvs(const struct zmesh_tlv_index *tlvs,
 						else if (bw_code == 2U) det_bw = 80U;
 						else if (bw_code == 3U || bw_code == 4U) det_bw = 160U;
 						else if (bw_code >= 5U) det_bw = 320U;
-						if (det_ch > 0U && det_band != 2U)
+						if (det_ch > 0U && det_band != 2U) {
 							det_band = (det_ch <= 14U) ? 0U : 1U;
+							band_known = true;
+						}
 					}
 					/* Match canonical RUID (exact or LAA/multi-VAP base MAC) */
 					for (ri = 0U; ri < node->radio_count && ri < ZMESH_MAX_RADIOS; ++ri) {
@@ -928,8 +955,12 @@ void zmesh_1905_extract_topo_tlvs(const struct zmesh_tlv_index *tlvs,
 							r = find_or_add_radio(node, imac);
 					}
 					if (r) {
+						uint8_t ruid_band = 0U;
 						r->present = true;
-						r->band = det_band;
+						if (zte_ruid_band(r->ruid, &ruid_band))
+							r->band = ruid_band;
+						else if (band_known || r->band == 0U)
+							r->band = det_band;
 						if (mlen >= 10U) {
 							if (zmesh_mac_is_zero(r->bssid) &&
 							    (t->val[pos + 6U] & 0xF0U) == 0U &&
@@ -958,8 +989,12 @@ void zmesh_1905_extract_topo_tlvs(const struct zmesh_tlv_index *tlvs,
 				uint8_t bi;
 				struct zmesh_radio_ir *r = find_or_add_radio(node, ruid);
 				pos += 7U;
-				if (r)
+				if (r) {
+					uint8_t ruid_band = 0U;
 					r->present = true;
+					if (zte_ruid_band(ruid, &ruid_band))
+						r->band = ruid_band;
+				}
 				for (bi = 0U; bi < nbss && pos + 7U <= t->len; ++bi) {
 					const uint8_t *bssid = t->val + pos;
 					uint8_t slen = t->val[pos + 6U];
