@@ -387,6 +387,7 @@ struct fttr_cfg {
 	bool enabled;
 	bool auto_auth;
 	bool hairpin;
+	bool hw_upstream;
 	uint8_t mcast_unicast;	/* enum fttr_mc_uc_mode */
 	bool rogue_detect;
 	uint32_t guaranteed_mbps;
@@ -419,6 +420,9 @@ struct fttr_ctx {
 	bool sysfs_synced;
 	uint32_t last_onu_mask;
 	bool last_hairpin;
+	bool last_hw_upstream;
+	int hw_upstream_err;	/* errno of the last fttr_up_hw write, 0: active then */
+	int64_t hw_upstream_next;	/* next check while hw_upstream is on */
 	bool mcast_uc;		/* fttr0 sends multicast to each listener's MAC */
 	uint32_t idle_ticks;
 	uint32_t poll_tick;

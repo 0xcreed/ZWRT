@@ -39,6 +39,84 @@ static void write_sysfs_str(const char *path, const char *val)
 	close(fd);
 }
 
+#define FTTR_UP_HW		"/sys/class/net/fttr0/device/fttr_up_hw"
+#define FTTR_UP_HW_ACTIVE	"/sys/class/net/fttr0/device/fttr_up_hw_active"
+#define FTTR_UP_HW_CHECK_S	60
+
+static int fttr_up_hw_write(bool on)
+{
+	int fd = open(FTTR_UP_HW, O_WRONLY | O_CLOEXEC);
+	int err = 0;
+
+	if (fd < 0)
+		return errno;
+	if (write(fd, on ? "1\n" : "0\n", 2) < 0)
+		err = errno;
+	close(fd);
+	return err;
+}
+
+/* Is upstream from the slave ONUs on the NPU right now? */
+static bool fttr_up_hw_active(void)
+{
+	int fd = open(FTTR_UP_HW_ACTIVE, O_RDONLY | O_CLOEXEC);
+	char c = '0';
+
+	if (fd < 0)
+		return false;
+	if (read(fd, &c, 1) != 1)
+		c = '0';
+	close(fd);
+	return c == '1';
+}
+
+static const char *fttr_up_hw_error(int err)
+{
+	switch (err) {
+	case 0:
+		return "inactive";
+	case EOPNOTSUPP:
+		return "unsupported";
+	case ENETDOWN:
+		return "fttr0_down";
+	case EBUSY:
+		return "client_isolate";
+	case ENOENT:
+		return "no_driver";
+	default:
+		return strerror(err);
+	}
+}
+
+/*
+ * Known unicast from the slave ONUs is forwarded by the NPU, not the CPU. The
+ * driver takes 1 without an error only when that is really so; it keeps the
+ * request, and while it is not so the write is repeated to learn why.
+ */
+static void fttr_sync_hw_upstream(struct fttr_ctx *ctx, bool force)
+{
+	bool on = ctx->cfg.hw_upstream;
+	int64_t now = fttr_mono_sec();
+	int err;
+
+	if (!force && ctx->sysfs_synced && on == ctx->last_hw_upstream) {
+		if (!on || now < ctx->hw_upstream_next)
+			return;
+		if (fttr_up_hw_active()) {
+			ctx->hw_upstream_err = 0;
+			ctx->hw_upstream_next = now + FTTR_UP_HW_CHECK_S;
+			return;
+		}
+	}
+	err = fttr_up_hw_write(on);
+	if (on && err && err != ctx->hw_upstream_err)
+		fprintf(stderr, "zte-fttrd: hw_upstream is on but not active (%s); upstream stays on the CPU\n",
+			fttr_up_hw_error(err));
+	ctx->hw_upstream_err = err;
+	ctx->last_hw_upstream = on;
+	ctx->hw_upstream_next = now + FTTR_UP_HW_CHECK_S;
+}
+
 #define FTTR_MC_UC_SYSFS	"/sys/class/net/fttr0/brport/multicast_to_unicast"
 
 /*
@@ -97,6 +175,7 @@ void fttr_sync_datapath_sysfs(struct fttr_ctx *ctx, bool force)
 		}
 	}
 	fttr_sync_mcast_uc(ctx, mc_uc);
+	fttr_sync_hw_upstream(ctx, force);
 
 	if (!force && ctx->sysfs_synced &&
 	    mask == ctx->last_onu_mask &&
@@ -178,6 +257,7 @@ static void load_uci_config(struct fttr_ctx *ctx)
 	ctx->cfg.hairpin = true;
 	ctx->cfg.mcast_unicast = FTTR_MC_UC_AUTO;
 	ctx->cfg.rogue_detect = true;
+	ctx->cfg.hw_upstream = true;
 	ctx->cfg.guaranteed_mbps = 100;
 	ctx->cfg.max_mbps = 2400;
 	ctx->cfg.iptv_vlan = 0;
@@ -198,6 +278,8 @@ static void load_uci_config(struct fttr_ctx *ctx)
 					ctx->cfg.auto_auth = strcmp(v, "whitelist") != 0;
 				if ((v = uci_lookup_option_string(u, s, "hairpin")))
 					ctx->cfg.hairpin = atoi(v) != 0;
+				if ((v = uci_lookup_option_string(u, s, "hw_upstream")))
+					ctx->cfg.hw_upstream = atoi(v) != 0;
 				if ((v = uci_lookup_option_string(u, s, "mcast_unicast")))
 					ctx->cfg.mcast_unicast =
 						!strcmp(v, "1") ? FTTR_MC_UC_ON :
@@ -269,6 +351,7 @@ static int ubus_fttr_status(struct ubus_context *ctx, struct ubus_object *obj,
 	static struct blob_buf b;
 	uint32_t online_cnt = 0;
 	int64_t mono_now = fttr_mono_sec();
+	bool up_hw = fttr_up_hw_active();
 
 	(void)obj;
 	(void)method;
@@ -309,6 +392,11 @@ static int ubus_fttr_status(struct ubus_context *ctx, struct ubus_object *obj,
 	/* Multicast goes to each listener's MAC (a G1615 is in service) */
 	blobmsg_add_u8(&b, "mcast_unicast", g_ctx.mcast_uc);
 	blobmsg_add_u8(&b, "onu_optical_fix", g_ctx.cfg.onu_optical_fix);
+	blobmsg_add_u8(&b, "hw_upstream", g_ctx.cfg.hw_upstream);
+	blobmsg_add_u8(&b, "hw_upstream_active", up_hw);
+	if (g_ctx.cfg.hw_upstream && !up_hw)
+		blobmsg_add_string(&b, "hw_upstream_error",
+				   fttr_up_hw_error(g_ctx.hw_upstream_err));
 
 	void *arr = blobmsg_open_array(&b, "onus");
 	for (int i = 0; i < FTTR_MAX_ONUS; i++) {

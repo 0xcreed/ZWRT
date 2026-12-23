@@ -26,6 +26,8 @@ return view.extend({
 		var enInput = E('input', { 'type': 'checkbox', 'checked': cfg.enabled === true ? 'checked' : null });
 		var brInput = E('input', { 'type': 'checkbox', 'checked': cfg.auto_bridge !== false ? 'checked' : null });
 		var hpInput = E('input', { 'type': 'checkbox', 'checked': cfg.hairpin !== false ? 'checked' : null });
+		var upInput = E('input', { 'type': 'checkbox', 'checked': cfg.hw_upstream !== false ? 'checked' : null });
+		var upPath = api.upstreamPath(data);
 		var rgInput = E('input', { 'type': 'checkbox', 'checked': cfg.rogue_detect !== false ? 'checked' : null });
 		var ofInput = E('input', { 'type': 'checkbox', 'checked': cfg.onu_optical_fix !== false ? 'checked' : null });
 		var authSel = E('select', { 'class': 'zfttr-select' }, [
@@ -138,6 +140,8 @@ return view.extend({
 					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '启用 FTTR 下行光口'), enInput ]),
 					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '自动桥接 fttr0 至 br-lan'), brInput ]),
 					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '允许不同从光猫间二层互访'), hpInput ]),
+					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '从光猫上行硬件转发（NPU 直转，不经 CPU；默认开启）'), upInput ]),
+					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '从光猫上行当前路径'), api.pill(upPath.tone, upPath.text) ]),
 					E('div', { 'class': 'zfttr-row' }, [ E('label', {}, '流氓常发光光猫自动隔离'), rgInput ]),
 					E('div', { 'class': 'zfttr-row' }, [
 						E('label', {}, '自动纠正第三方光猫光功率'),
@@ -161,6 +165,7 @@ return view.extend({
 									enabled: enInput.checked,
 									auto_bridge: brInput.checked,
 									hairpin: hpInput.checked,
+									hw_upstream: upInput.checked,
 									rogue_detect: rgInput.checked,
 									onu_optical_fix: ofInput.checked,
 									auth_mode: authSel.value,
@@ -172,8 +177,9 @@ return view.extend({
 									if (res && res.ok === false)
 										ui.addTimeLimitedNotification(null, E('p', {}, [res.error || '配置保存失败']), 4500, 'danger');
 									else {
-										ui.addTimeLimitedNotification(null, E('p', {}, ['FTTR 全局业务配置已生效']), 3000, 'notice');
-										self.reloadView(container);
+										ui.addTimeLimitedNotification(null, E('p', {}, ['FTTR 全局业务配置已保存']), 3000, 'notice');
+										/* zte-fttrd reloads in the background; show the path it ends up with */
+										window.setTimeout(function() { self.reloadView(container); }, 3000);
 									}
 								}).catch(function(err) {
 									if (btn) btn.disabled = false;
