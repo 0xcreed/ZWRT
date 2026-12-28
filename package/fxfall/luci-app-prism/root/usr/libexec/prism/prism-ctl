@@ -2464,7 +2464,7 @@ EOF
 			    key == "routing-mark" || key == "interface-name" || key == "external-controller" || key == "secret" ||
 			    key == "external-ui" || key == "external-ui-url" || key == "external-ui-name" ||
 			    key == "external-controller-cors" || key == "geox-url" ||
-			    key == "geodata-mode" || key == "geo-auto-update" ||
+			    key == "geodata-mode" || key == "geodata-loader" || key == "geo-auto-update" ||
 			    key == "profile" || key == "tun" || key == "sniffer" || key == "dns") {
 				skip = 1
 				next
