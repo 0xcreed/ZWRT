@@ -185,4 +185,12 @@ Thanks as well to every user who tested `initramfs` builds over TFTP, shared `zw
 
 ### 4. License
 
-This repository is distributed under **[GPL-2.0-only](COPYING)**, while individual bundled packages, firmware blobs, and themes remain governed by their respective open-source licenses (GPL-2.0, Apache-2.0, BSD, MIT, AGPL-3.0, etc.).
+The open-source codebase of this repository is distributed under **[GPL-2.0-only](COPYING)**, while individual bundled open-source packages and themes remain governed by their respective open-source licenses (GPL-2.0, Apache-2.0, BSD, MIT, AGPL-3.0, etc.). **Proprietary vendor firmware binaries listed in Section 5 below are explicitly excluded from these open-source licenses.**
+
+### 5. Proprietary Vendor Firmware Notice & Disclaimer
+
+The proprietary binary [`package/firmware/zte/flies/zx279133-npu.bin`](package/firmware/zte/flies/zx279133-npu.bin) and the other stock vendor binaries in the same directory (`sr1010-uboot.bin` and `sr1010-header.bin`, see [`package/firmware/zte/README.md`](package/firmware/zte/README.md)) originate from the **official ZTE SR1010 stock firmware**. All copyrights and intellectual property rights remain with the original copyright holder (ZTE Corporation), and these files are **NOT covered by any open-source license of this repository**.
+
+- **Research & Educational Purpose**: These vendor binaries are referenced solely for embedded hardware research, study, and technical verification, not as a substitute for official vendor firmware distribution.
+- **No Redistribution or Commercial Profit**: This project neither holds nor grants any redistribution or commercial license for these proprietary firmware binaries. **Downstream developers, derivative projects, and end users are strictly prohibited from privately redistributing these firmware binaries or using them for any commercial gain, paid packaging, or for-profit flashing services.** Any copyright or compliance liability arising from unauthorized redistribution or commercial use rests solely with the distributor/user.
+- **Copyright Infringement & Takedown**: If the copyright holder or authorized rights owner believes any of these proprietary binary files infringe their rights, please contact the maintainers via a **GitHub Issue**. Upon verification, the relevant files and references will be removed promptly.
