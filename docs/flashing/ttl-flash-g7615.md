@@ -58,9 +58,9 @@ DTS 现行方案（Scheme A）将 `0x00000000..0x07700000` 全段及尾部 `bbt_
 | 保护区域 | 偏移与大小 | 严禁擦除原因 |
 | :--- | :--- | :--- |
 | `u-boot` / `others` / `parameter tags` | `0x00000000..0x00700000` (`3M + 2M + 2M`) | 原厂启动链与 CU (`vid=57`) 光校准 |
-| `wlan` | `0x00700000` (`2 MiB`) | **CT (`vid=141`) 的 `bob_GN28L95_gpon.bin` 与 `paramtag` 物理位于 `0x008c0208`（落在本分区尾部）**，且含 MT7916 Wi-Fi 校准 |
+| `wlan` | `0x00700000` (`2 MiB`) | **CT (`vid=91/105/141`) 的 `bob_GN28L95_gpon.bin` 与 `paramtag` 物理位于 `0x008c0208`（落在本分区尾部）**，且含 MT7916 Wi-Fi 校准 |
 | `usercfg` / `preplugin` / `oem_kernel1` / `oem_kernel2` | `0x00900000..0x07700000` (`8M + 6M + 48M + 48M`) | 保留原厂签名系统与用户配置区（SecBoot 保护，RO） |
 | `bbt_reserved` | `0x0ff00000` (`1 MiB`) | 闪存尾部坏块表保留区（RO） |
 
 > [!CAUTION]
-> **CU 与 CT 机型差异提醒**：电信 CT（`vid=141`）的 BOSA 光校准位于 `wlan` 分区尾部（`0x008c0208`），**`parameter tags`、`wlan`、`usercfg` 三者均严禁擦除**！
+> **CU 与 CT 机型差异提醒**：电信 CT（`vid=91/105/141`，含 `U-Boot V2.0.0P1N51`）的 BOSA 光校准位于 `wlan` 分区尾部（`0x008c0208`），**`parameter tags`、`wlan`、`usercfg` 三者均严禁擦除**！
