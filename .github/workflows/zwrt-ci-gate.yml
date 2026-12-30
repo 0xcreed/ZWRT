@@ -5,19 +5,21 @@ on:
     branches:
       - master
     paths:
+      - 'feeds.conf.default'
       - 'target/linux/zte/**'
       - 'target/linux/generic/**'
       - 'package/zte/**'
       - 'package/fxfall/**'
+      - 'package/zx279131/**'
       - 'package/kernel/nnp/**'
-      - 'package/kernel/zte-nnp-wed/**'
-      - 'package/kernel/zte-npu-*/**'
+      - 'package/kernel/zte-*/**'
       - 'package/utils/nnp-ctl/**'
       - 'package/firmware/zte/**'
       - 'package/kernel/linux/modules/zte.mk'
       - 'include/**'
       - 'rules.mk'
       - 'Makefile'
+      - '.github/CODEOWNERS'
       - '.github/workflows/zwrt-ci-gate.yml'
   pull_request:
     branches:
@@ -187,6 +189,10 @@ jobs:
               fails.append("Non-standard configs/*.defconfig detected in repository")
           if (ROOT / "target/linux/zte/harden-manifest.json").exists():
               fails.append("Retired target/linux/zte/harden-manifest.json present")
+          if (ROOT / "package/firmware/zte/flies").exists():
+              fails.append("Forbidden vendor binary directory package/firmware/zte/flies/ detected")
+          if list((ROOT / "package").rglob("BOB_GN28L96_*.bin")):
+              fails.append("Forbidden vendor BOSA calibration blob BOB_GN28L96_*.bin detected")
 
           zte_mk = (ROOT / "target/linux/zte/Makefile").read_text(encoding="utf-8", errors="ignore")
           for ln in zte_mk.splitlines():
