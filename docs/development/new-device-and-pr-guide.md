@@ -1,23 +1,23 @@
-# ZWRT（`nnp` 分支）新机型适配与 Pull Request 提交标准规范
+# ZWRT 新机型适配与 Pull Request 提交标准规范
 
 **简体中文** | [English](new-device-and-pr-guide.en.md) · [返回项目首页](../../README.md) · [文档目录](../README.md)
 
-本文档定义向 ZWRT **`nnp`** 分支（Linux `7.3.10` + 全开源 **NNP** 单体统一驱动栈 + `nnp-firmware` 独立预编译微码 + `PC [4096..8176)` 动态外挂指令槽 + 7 包域解耦用户态 + `ZX279131` 独立架构扩展）提交 **新机型适配、驱动修复、外挂微码、用户态工具与 LuCI 插件 Pull Request（PR）** 的统一工程标准与验收门禁。
+本文档定义向本项目（Linux `7.3.10` + 全开源 **NNP** 单体统一驱动栈 + `nnp-firmware` 独立预编译微码 + `PC [4096..8176)` 动态外挂指令槽 + 7 包域解耦用户态 + `ZX279131` 独立架构扩展）提交 **新机型适配、驱动修复、外挂微码、用户态工具与 LuCI 插件 Pull Request（PR）** 的统一工程标准与验收门禁。
 
 > [!IMPORTANT]
-> **提交 PR 前请先阅读本文档全文**。凡违反下述分区保护、文件隔离、补丁 `0-offset` 归口折叠或 NNP 外挂指令槽 **「登记 → 校验 → 申领挂钩 → 观测 → 卸载归零」** 生命周期红线的 PR 将无法直接合入。
+> **提交 PR 前请先阅读本文档全文**。凡违反下述分区保护、文件隔离、补丁 `0-offset` 归口折叠或 NNP 外挂指令槽 **「校验 → 申领挂钩 → 观测 → 卸载归零」** 生命周期红线的 PR 将无法直接合入。
 
 ---
 
-## 一、PR 准入分级与目标分支规则
+## 一、PR 准入分级规则
 
-1. **目标分支**：面向 NNP 架构的功能、外挂驱动、修复与新机型 PR 请直接提交至 **`nnp`** 分支。
+1. **适用范围**：面向本项目的功能开发、外挂驱动、问题修复与新机型适配 PR 请直接提交至仓库默认分支。
 2. **三级审核通道（Green / Yellow / Red）**：
 
 | 通道等级 | 涉及目录范围 | 核心准入要求 |
 | :--- | :--- | :--- |
 | **Green 通道**<br>*（社区新机型独立准入，优先快速合入）* | 新增单板 `.dts`、`image/boards/community/<vendor>_<model>.mk`（或 `target/linux/zx279131/image/boards/*.mk`；可选附 `docs/flashing/ttl-flash-<model>.md`、`README.md` / `README.en.md`） | 构建系统自动通配加载，纯板级适配直接增加 `.dts` + `community/*.mk` 即可；**若同时需补充新外设驱动或通用功能（如新 BOSA 校准、新 PHY / SerDes 参数、通用特性等），允许按通用抽象原则同步新增或扩展公共模块**（建议将通用功能提交与单板提交分拆为独立 commit，严禁写死单板 `board_name` 硬编码）；提供原厂分区与硬件实测采集证据。 |
-| **Yellow 通道**<br>*（用户态包、二级外挂模块与 LuCI 插件）* | `package/zte/*`、`package/fxfall/*`、`package/kernel/zte-nnp-*`、`feeds/luci/*` | 严格遵守 **7 包 × 9 独立原生 ELF** 职责边界（严禁跨包拷贝源码或重新耦合回单体 `zte-core`，热路径/常驻守护零 `libm`）；C11 代码开启 `-Wall -Wextra` 零警告编译；涉及 NNP 外挂微码的二级模块须同步在 [`nnp-ext-hooks-slot-ledger.md`](../architecture/nnp-ext-hooks-slot-ledger.md) 登记并通过 `ext_hooks` 校验与归零验收。 |
+| **Yellow 通道**<br>*（用户态包、二级外挂模块与 LuCI 插件）* | `package/zte/*`、`package/fxfall/*`、`package/kernel/zte-nnp-*`、`feeds/luci/*` | 严格遵守 **7 包 × 9 独立原生 ELF** 职责边界（严禁跨包拷贝源码或重新耦合回单体 `zte-core`，热路径/常驻守护零 `libm`）；C11 代码开启 `-Wall -Wextra` 零警告编译；涉及 NNP 外挂微码的二级模块须走 `<zte/nnp_ext_api.h>` 并通过 `ext_hooks` 校验与归零验收。 |
 | **Red 通道**<br>*（内核补丁、公共 `.dtsi`、`kmod-nnp` 核心与 `base-files`）* | `target/linux/zte/patches-7.3/*`、`package/kernel/nnp/*`、`*.dtsi`、`config-7.3`、`target/linux/zte/base-files/*`、`include/*` | 建议先提交 Issue 说明根因；全部内核补丁必须满足干净树 `patch -p1 -F0` **`100% 0-offset / 0-fuzz`**，既有驱动 Bug 修复必须**归口折叠回所属宿主补丁**（严禁堆叠 `7xx-fix-*` 杂糅补丁）；核心 NNP 与外挂指令槽改动须满足双芯片（`ZX279133` + `ZX279132`）零警告编通并通过实机 `zwrt-ppu-selftest --all`（`FAIL=0`）。 |
 
 ---
@@ -245,8 +245,8 @@ TARGET_DEVICES += vendor_modelname
 3. **内核补丁 `100% 0-offset / 0-fuzz` 与“归口折叠（Owner-Patch Folding）”铁律**：
    - `target/linux/zte/patches-7.3/` 下的所有补丁在执行 `make target/linux/{clean,prepare} QUILT=` 时必须 **零 offset、零 fuzz、零 warning**（`patch -p1 -F0` 一次全过）；严禁手改补丁行却不修正 `@@ -a,b +c,d @@` 计数头。
    - **归口折叠铁律**：针对既有 ZTE 驱动或子系统的 Bug 修复与微调，**必须直接折叠合并回该源码所属的宿主补丁**（如 `317`/`340`/`380`/`406`/`420`/`425`/`735`/`736`/`737`）并同步刷新下游补丁保持 `0-offset`，**严禁在补丁栈顶无序堆叠 `739-fix-*`、`740-fix-*` 等杂糅修补补丁**（仅全新独立外设驱动或正交特性子系统可按号段新增补丁）。
-4. **NNP 外挂指令槽「登记 → 校验 → 申领挂钩 → 观测 → 卸载归零」全生命周期强制闭环（每次开发或修改外挂微码必逐条执行）**：
-   1. **第一步 · 登记（台账查重与申请表）**：外挂微码统一运行在 TLV `0x0306` 开放的动态池 **`PC [4096..8176)`**（共 `4,080` 槽 / `1,020` 个 4 槽对齐块，双芯片一致）。动代码前必须先在 **[`docs/architecture/nnp-ext-hooks-slot-ledger.md`](../architecture/nnp-ext-hooks-slot-ledger.md)** 查重并填写标准申请表，明确模块名、目标 SoC、挂载类型（常规 Hook `5..50` 槽，上限 32 个；或 `SPA_PROG` `5..256` 槽，上限 4 个）以及寄存器/Metadata 读写范围（详细 API 见 [`docs/architecture/nnp-architecture-and-ext-hooks.md`](../architecture/nnp-architecture-and-ext-hooks.md)）。
+4. **NNP 外挂指令槽「校验 → 申领挂钩 → 观测 → 卸载归零」全生命周期强制闭环（每次开发或修改外挂微码必逐条执行）**：
+   1. **第一步 · 槽位边界规划**：外挂微码统一运行在 TLV `0x0306` 开放的动态池 **`PC [4096..8176)`**（共 `4,080` 槽 / `1,020` 个 4 槽对齐块，双芯片一致），常规 Hook 为 `5..50` 槽（上限 32 个），`SPA_PROG` 为 `5..256` 槽（上限 4 个），接口定义见 `<zte/nnp_ext_api.h>`。
    2. **第二步 · 校验与原子挂载**：
       - 严禁硬编码主固件锚点 PC，必须通过 `<zte/nnp_ext_api.h>` 的 `zte_npu_ext_hook_register()` 或 `zte_npu_ext_spa_prog_register()` 申请动态块，并在代码中加入槽数 `static_assert`；
       - 微码局部跳转必须使用 0 基前向相对 PC；严格满足 `>= 1-NOP` RAW 冒险隔离；**严禁 `0x533`（`132` 不兼容）、`bank2[48..51]`、嵌套 `CALL`、`TRAP`、`LOOP`、内嵌 `IDLE` 或向后跳转**；
@@ -267,7 +267,7 @@ TARGET_DEVICES += vendor_modelname
 5. **向 `target/linux/zte` 的 `FEATURES` 添加 `ubifs`**（会导致多机型 NAND `min I/O unit` 构建崩溃；动态 UBI 统一通过 `sysupgrade-tar` 处理），或为硬件专属包设置 `DEFAULT:=y`。
 6. **内核补丁存在 `offset` 或 `fuzz`**（`patch -p1 -F0` 失败）、**不归口折叠而在栈顶无序堆叠 `7xx-fix` 杂糅补丁**，或编译产生新的 `-Wall` / `-Werror` 警告。
 7. **违反用户态 7 包解耦边界**（跨包拷贝源码、往 `zte-core` 塞回业务代码或向热路径守护引入 `libm`）。
-8. **违反 NNP 外挂指令槽全生命周期铁律**：未在 [`nnp-ext-hooks-slot-ledger.md`](../architecture/nnp-ext-hooks-slot-ledger.md) 登记申请单、绕过 `nnp_ext_api.h` 直接裸写 IRAM/ZCAM/ERAM、硬编码主固件 PC、缺失 `static_assert`、包含 `0x533`/`bank2`/嵌套 `CALL`/向后跳，或卸载时未对称调用 `unregister` 导致 `ext_hooks` 槽位残留（以及无 USB 单板未禁用 `&usb2/&usb3`）。
+8. **违反 NNP 外挂指令槽全生命周期铁律**：绕过 `<zte/nnp_ext_api.h>` 直接裸写 IRAM/ZCAM/ERAM、硬编码主固件 PC、缺失 `static_assert`、包含 `0x533`/`bank2`/嵌套 `CALL`/向后跳，或卸载时未对称调用 `unregister` 导致 `ext_hooks` 槽位残留（以及无 USB 单板未禁用 `&usb2/&usb3`）。
 9. **在仓库中提交 `.config`、`*.defconfig`、临时日志、编译产物、密钥文件，或提交未脱敏的个人光猫 SN / LOID / 宽带密码 / MAC / 原厂固件二进制镜像**。
 10. **引入任何闭源二进制 `.ko`（如旧 `mt_wifi`）、代码混淆、加密诊断包或反逆向宏**（ZWRT 坚持 100% 纯净开源可审计路线）。
 
@@ -344,7 +344,7 @@ Commit 标题建议采用清晰模块前缀，例如：
 ## 本地与实机验收核对清单
 - [ ] 已完整阅读 `docs/development/new-device-and-pr-guide.md`，无任何硬编码、旧 `sg351-ge` 命名与分区红线违例
 - [ ] `make target/linux/{clean,prepare} QUILT=` 补丁栈 100% `0-offset / 0-fuzz`，既有驱动修复已归口折叠回宿主补丁
-- [ ] （如涉及外挂微码）已在 `docs/architecture/nnp-ext-hooks-slot-ledger.md` 登记申请单，走 `nnp_ext_api.h` 动态分配 `[4096..8176)` 并通过 `rmmod` 后 `ext_hooks` 归零验收
+- [ ] （如涉及外挂微码）走 `<zte/nnp_ext_api.h>` 动态分配 `[4096..8176)` 并通过 `rmmod` 后 `ext_hooks` 归零验收
 - [ ] 目标机型内核、DTB 与固件镜像编译通过（未验证写闪存前已设 `IMAGES :=` 仅生成 `initramfs.itb`）
 - [ ] 已脱敏所有个人隐私数据（SN / LOID / MAC / 密码），未提交 `.config` 或二进制杂项
 

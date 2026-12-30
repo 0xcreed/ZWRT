@@ -27,8 +27,8 @@ sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bis
 ## 2. Clone Repository & Install Feeds
 
 ```bash
-# Clone the ZWRT repository (nnp branch)
-git clone -b nnp https://github.com/fxfall/ZWRT.git
+# Clone the ZWRT repository
+git clone https://github.com/fxfall/ZWRT.git
 cd ZWRT
 
 ./scripts/feeds update -a

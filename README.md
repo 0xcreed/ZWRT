@@ -1,15 +1,15 @@
 <img src="https://avatars.githubusercontent.com/u/53193414?s=200&v=4" alt="ImmortalWrt logo" width="120" height="120" align="right">
 
-# ZWRT（`nnp` 分支 · Native NPU Programmable Microcode Offload）
+# ZWRT（Native NPU Programmable Microcode Offload）
 
 **简体中文** | [English](README.en.md)
 
 > **项目状态说明**：
-> 当前 **`nnp`** 分支采用 ZWRT **NNP（Native NPU Programmable Microcode Offload，原生 NPU 可编程微码卸载栈）** 架构（`ZX279133` 主验证平台已完成全链路实机压测，`ZX279132` 与更多社区机型及边缘场景仍在持续回归迭代）。
+> 本项目采用 ZWRT **NNP（Native NPU Programmable Microcode Offload，原生 NPU 可编程微码卸载栈）** 架构（`ZX279133` 主验证平台已完成全链路实机压测，`ZX279132` 与更多社区机型及边缘场景仍在持续回归迭代）。
 
 基于 [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) `openwrt-25.12`（Linux `7.3.10`）的中兴 **ZX279133 / ZX279132 / ZX279131** 路由器与 10G 光猫开源固件。
 
-本分支采用 **全开源内核驱动与用户态生态（`GPL-2.0-only`）+ 独立自研预编译二进制微码固件（`nnp-firmware`，独立可再分发二进制许可，微码工具链暂不开源）** 的架构组合，以单体统一开源驱动（`kmod-nnp`）与独立自研预编译微码（`nnp.bin` / `nnp-eth.bin`）实现从内核标准 `nf_flow_table` 到芯片 PPU/ZCAM/DDR/WOE/PON 硬件流水线的可控、可扩展硬件加速。
+本项目采用 **全开源内核驱动与用户态生态（`GPL-2.0-only`）+ 独立自研预编译二进制微码固件（`nnp-firmware`，独立可再分发二进制许可，微码工具链暂不开源）** 的架构组合，以单体统一开源驱动（`kmod-nnp`）与独立自研预编译微码（`nnp.bin` / `nnp-eth.bin`）实现从内核标准 `nf_flow_table` 到芯片 PPU/ZCAM/DDR/WOE/PON 硬件流水线的可控、可扩展硬件加速。
 
 目录：[NNP 核心架构](#nnp-核心架构) · [当前实机测试进度](#当前实机测试进度测试中) · [功能特点](#功能特点) · [支持机型与适配状态](#支持机型与适配状态) · [快速编译](#快速编译) · [文档目录](#文档目录) · [问题反馈与参与开发](#问题反馈与参与开发) · [致谢与开源许可](#致谢与开源许可)
 
@@ -28,13 +28,11 @@
 | **硬件流控（SQM/PLCR）** | 统一 `SDT 11` + `SDT 26`（**4,096 组**硬件 `SE_PLCR`）+ DSCP 分类/映射，按需门控零空耗 |
 | **外挂扩展与维护性** | 开放 **`PC [4096..8176)` 4,080 槽动态指令池**（3 锚点 `ext_hooks` + 4 个 `SPA_PROG`）、静态指令校验器与 **100% 刷 `IDLE` 安全卸载** |
 
-> 完整 NNP 架构说明、当前全部 SDT 表项规格、以及外挂指令槽驱动开发与「申领 / 注销」规范，请参阅：[`docs/architecture/nnp-architecture-and-ext-hooks.md`](docs/architecture/nnp-architecture-and-ext-hooks.md) 与 [`docs/architecture/nnp-ext-hooks-slot-ledger.md`](docs/architecture/nnp-ext-hooks-slot-ledger.md)（外挂指令槽使用总表与申请表）。
-
 ---
 
 ## 当前实机测试进度（测试中）
 
-> 本分支**仍处于测试状态**。以下为当前主验证平台 **`ZX279133`（`ZTE ZXHN G7615AV5`，512 MiB DDR）** 在实验室有线（`lan1` WAN）、双机 GPON LOID + PPPoE、Wi-Fi 6 WED 及 FTTR 从光猫（`G1612-C`）拓扑下的实测校准记录：
+> 本项目**仍处于测试状态**。以下为当前主验证平台 **`ZX279133`（`ZTE ZXHN G7615AV5`，512 MiB DDR）** 在实验室有线（`lan1` WAN）、双机 GPON LOID + PPPoE、Wi-Fi 6 WED 及 FTTR 从光猫（`G1612-C`）拓扑下的实测校准记录：
 
 | 验收域 | 当前状态 | 实机观测数据（`G7615AV5` · `ZX279133` · 512 MiB） |
 | :--- | :--- | :--- |
@@ -60,7 +58,7 @@
 - **硬件流控（SQM）与可扩展外挂指令槽**：默认关闭流控保持最高线速；开启后由 `SDT 26`（4,096 组 `SE_PLCR`）接管队列、DSCP 映射与限速。外部内核模块可通过 `nnp_ext_api.h` 在 `PC [4096..8176)` 动态申领微码槽、挂载自定义转发逻辑并在卸载时安全归零。
 - **标准编译流程，易于维护和扩展**：无需私有打包脚本，直接 `make menuconfig` 选择机型即可编译。社区适配新光猫通常只需新增设备树（`.dts`）与镜像定义（`.mk`）两个文件。
 
-> 架构专题文档：[`docs/architecture/nnp-architecture-and-ext-hooks.md`](docs/architecture/nnp-architecture-and-ext-hooks.md)（NNP 架构说明、SDT 表清单与外挂指令槽开发） · [`docs/architecture/nnp-ext-hooks-slot-ledger.md`](docs/architecture/nnp-ext-hooks-slot-ledger.md)（外挂指令槽使用总表与申请表） · [`docs/build-and-packages/packages-matrix.md`](docs/build-and-packages/packages-matrix.md)（内置软件包矩阵）。
+> 软件包说明：[`docs/build-and-packages/packages-matrix.md`](docs/build-and-packages/packages-matrix.md)（内置软件包矩阵）。
 
 ---
 
@@ -176,8 +174,7 @@ make -j$(nproc)
 | **`docs/flashing/`** | [刷机安全须知与机型刷机总表](docs/flashing/README.md) | [Flashing Guide & Board Index](docs/flashing/README.en.md) | TTL 接线防变砖须知、5 类分区方案区别，以及 22 篇单机型详细刷机步骤 |
 | **`docs/build-and-packages/`** | [编译指南](docs/build-and-packages/build-guide.md) · [内置软件包与插件说明](docs/build-and-packages/packages-matrix.md) | [Build Guide](docs/build-and-packages/build-guide.en.md) · [Packages Matrix](docs/build-and-packages/packages-matrix.en.md) | 编译环境准备、特殊机型构建参数、默认驱动与可选 LuCI 插件清单 |
 | **`docs/diagnostics/`** | [硬件自检、常见排障与提单指南](docs/diagnostics/selftest-and-troubleshooting.md) | [Self-Test & Troubleshooting](docs/diagnostics/selftest-and-troubleshooting.en.md) | `zwrt-ppu-selftest` 10 域自检与 `nnp_direct_ft_selftest.sh` 解读、光口/无线/流控排查工具与日志脱敏说明 |
-| **`docs/architecture/`** | **[NNP 架构说明、SDT 表清单与外挂指令槽开发](docs/architecture/nnp-architecture-and-ext-hooks.md)** · **[外挂指令槽使用总表与申请表](docs/architecture/nnp-ext-hooks-slot-ledger.md)** | **[NNP Architecture & Ext-Hooks Guide](docs/architecture/nnp-architecture-and-ext-hooks.en.md)** · **[External Slot Ledger & Application Form](docs/architecture/nnp-ext-hooks-slot-ledger.en.md)** | NNP 架构总览、当前全部 SDT/DDR 表项与 12 特性位、外挂指令槽使用总表与社区 PR 申请规范 |
-| **`docs/development/`** | [新机型适配与 PR 提交规范](docs/development/new-device-and-pr-guide.md) | [Board Porting & PR Standards](docs/development/new-device-and-pr-guide.en.md) | 原厂硬件信息采集清单、`.dts + .mk` 模板、内核补丁与微码修改规范 |
+| **`docs/development/`** | [新机型适配与 PR 提交规范](docs/development/new-device-and-pr-guide.md) | [Board Porting & PR Standards](docs/development/new-device-and-pr-guide.en.md) | 原厂硬件信息采集清单、`.dts + .mk` 模板与内核补丁规范 |
 
 ---
 

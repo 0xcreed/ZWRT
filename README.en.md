@@ -1,15 +1,15 @@
 <img src="https://avatars.githubusercontent.com/u/53193414?s=200&v=4" alt="ImmortalWrt logo" width="120" height="120" align="right">
 
-# ZWRT (`nnp` Branch · Native NPU Programmable Microcode Offload)
+# ZWRT (Native NPU Programmable Microcode Offload)
 
 [简体中文](README.md) | **English**
 
 > **Project Status**:
-> The **`nnp`** branch implements ZWRT's **NNP (Native NPU Programmable Microcode Offload)** architecture. While the primary `ZX279133` bench platform (`G7615AV5`, 512 MiB) has completed full end-to-end hardware validation, `ZX279132` regression testing, broader community board coverage, and edge-case paths remain under active validation.
+> This project implements ZWRT's **NNP (Native NPU Programmable Microcode Offload)** architecture. While the primary `ZX279133` bench platform (`G7615AV5`, 512 MiB) has completed full end-to-end hardware validation, `ZX279132` regression testing, broader community board coverage, and edge-case paths remain under active validation.
 
 Open-source [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) (`openwrt-25.12`, Linux `7.3.10`) firmware for ZTE **ZX279133 / ZX279132 / ZX279131** routers and 10G PON optical gateways.
 
-This branch combines a **fully open-source kernel driver and userspace ecosystem (`GPL-2.0-only`)** with **independently developed precompiled binary microcode firmware (`nnp-firmware`, redistributed under a separate binary firmware license; microcode compiler toolchain is not open-sourced)**. The unified open-source driver (`kmod-nnp`) and clean-room precompiled microcode (`nnp.bin` / `nnp-eth.bin`, containing zero vendor firmware code) bridge standard Linux `nf_flow_table` directly to chip-level PPU/ZCAM/DDR/WOE/PON hardware pipelines.
+This project combines a **fully open-source kernel driver and userspace ecosystem (`GPL-2.0-only`)** with **independently developed precompiled binary microcode firmware (`nnp-firmware`, redistributed under a separate binary firmware license; microcode compiler toolchain is not open-sourced)**. The unified open-source driver (`kmod-nnp`) and clean-room precompiled microcode (`nnp.bin` / `nnp-eth.bin`, containing zero vendor firmware code) bridge standard Linux `nf_flow_table` directly to chip-level PPU/ZCAM/DDR/WOE/PON hardware pipelines.
 
 Contents: [Features](#features) · [Current Hardware Test Progress](#current-hardware-test-progress-testing) · [Supported Devices](#supported-devices) · [Quick Build](#quick-build) · [Documentation](#documentation) · [Reporting Bugs & Contributing](#reporting-bugs--contributing) · [Acknowledgements & License](#acknowledgements--license)
 
@@ -24,13 +24,13 @@ Contents: [Features](#features) · [Current Hardware Test Progress](#current-har
 - **Hardware SQM & Dynamic External Instruction Slots**: Ships with flat wire-speed forwarding by default and optional NPU hardware SQM (`SDT 26` 4,096 `SE_PLCR` policers + DSCP classification/mapping + `SE_STAT 0x1d` real-time per-flow stats). External kernel modules can dynamically allocate PPU microcode slots inside `PC [4096..8176)` via `<zte/nnp_ext_api.h>` with static validation and 100% `IDLE` unload scrubbing.
 - **Standard ImmortalWrt Build System**: No custom build wrapper scripts. Select your device in `make menuconfig` and build. Adding a new community board typically requires only two standalone files (`.dts` + `.mk`).
 
-> Architecture references: [`docs/architecture/nnp-architecture-and-ext-hooks.en.md`](docs/architecture/nnp-architecture-and-ext-hooks.en.md) (NNP architecture, SDT tables & ext-hook guide) · [`docs/architecture/nnp-ext-hooks-slot-ledger.en.md`](docs/architecture/nnp-ext-hooks-slot-ledger.en.md) (external instruction slot ledger & PR application form) · [`docs/build-and-packages/packages-matrix.en.md`](docs/build-and-packages/packages-matrix.en.md) (packages matrix).
+> Package reference: [`docs/build-and-packages/packages-matrix.en.md`](docs/build-and-packages/packages-matrix.en.md) (packages matrix).
 
 ---
 
 ## Current Hardware Test Progress (Testing)
 
-> This branch **remains in testing status**. The summary below reflects real-hardware lab validation on our primary **`ZX279133` (`ZTE ZXHN G7615AV5`, 512 MiB DDR)** test bench across wired Ethernet (`lan1` WAN), dual-ONU GPON LOID + PPPoE, Wi-Fi 6 WED, and FTTR slave (`G1612-C`) topologies:
+> This project **remains in testing status**. The summary below reflects real-hardware lab validation on our primary **`ZX279133` (`ZTE ZXHN G7615AV5`, 512 MiB DDR)** test bench across wired Ethernet (`lan1` WAN), dual-ONU GPON LOID + PPPoE, Wi-Fi 6 WED, and FTTR slave (`G1612-C`) topologies:
 
 | Test Suite | Status | Measured Bench Results (`G7615AV5` · `ZX279133` · 512 MiB) |
 | :--- | :--- | :--- |
@@ -156,8 +156,7 @@ Detailed guides and technical references are organized by topic under [`docs/`](
 | **`docs/flashing/`** | [Flashing Safety & Board Index](docs/flashing/README.en.md) | [刷机安全须知与机型刷机总表](docs/flashing/README.md) | 3.3V UART-TTL safety rules, comparison of the 5 partition schemes, and 22 per-board flashing guides |
 | **`docs/build-and-packages/`** | [Build Guide](docs/build-and-packages/build-guide.en.md) · [Packages Matrix](docs/build-and-packages/packages-matrix.en.md) | [编译指南](docs/build-and-packages/build-guide.md) · [内置软件包与插件说明](docs/build-and-packages/packages-matrix.md) | Build dependencies, board-specific flags, default kernel/userspace drivers, and optional LuCI apps |
 | **`docs/diagnostics/`** | [Self-Test & Troubleshooting](docs/diagnostics/selftest-and-troubleshooting.en.md) | [硬件自检、常见排障与提单指南](docs/diagnostics/selftest-and-troubleshooting.md) | `zwrt-ppu-selftest` 10-domain & `nnp_direct_ft_selftest.sh` guide, PON/Wi-Fi/SQM diagnostic CLI tools, and log redaction checklist |
-| **`docs/architecture/`** | **[NNP Architecture & Ext-Hooks Guide](docs/architecture/nnp-architecture-and-ext-hooks.en.md)** · **[External Slot Ledger & Application Form](docs/architecture/nnp-ext-hooks-slot-ledger.en.md)** | **[NNP 架构说明、SDT 表清单与外挂指令槽开发](docs/architecture/nnp-architecture-and-ext-hooks.md)** · **[外挂指令槽使用总表与申请表](docs/architecture/nnp-ext-hooks-slot-ledger.md)** | NNP architecture overview, logical SDT/DDR tables, `nnp_ext_api.h` development, active slot ledger & PR template |
-| **`docs/development/`** | [Board Porting & PR Standards](docs/development/new-device-and-pr-guide.en.md) | [新机型适配与 PR 提交规范](docs/development/new-device-and-pr-guide.md) | 10 OEM facts to collect before porting, `.dts + .mk` templates, patch hygiene, and microcode rules |
+| **`docs/development/`** | [Board Porting & PR Standards](docs/development/new-device-and-pr-guide.en.md) | [新机型适配与 PR 提交规范](docs/development/new-device-and-pr-guide.md) | 10 OEM facts to collect before porting, `.dts + .mk` templates, and patch hygiene |
 
 ---
 

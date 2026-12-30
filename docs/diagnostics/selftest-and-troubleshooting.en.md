@@ -2,7 +2,7 @@
 
 [简体中文](selftest-and-troubleshooting.md) | **English** · [Back to Project Root](../../README.en.md) · [Documentation](../README.en.md)
 
-Every `ZX279133` / `ZX279132` ZWRT `nnp` image ships with the onboard **NNP hardware verifier `/usr/sbin/zwrt-ppu-selftest`** alongside decoupled domain CLI utilities. **Before opening any bug report, run the self-test and diagnostic commands below over SSH and attach their text output.**
+Every `ZX279133` / `ZX279132` image built by this project ships with the onboard **NNP hardware verifier `/usr/sbin/zwrt-ppu-selftest`** alongside decoupled domain CLI utilities. **Before opening any bug report, run the self-test and diagnostic commands below over SSH and attach their text output.**
 
 ---
 

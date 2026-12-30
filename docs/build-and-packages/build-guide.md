@@ -27,8 +27,8 @@ sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bis
 ## 二、克隆仓库并安装 Feeds
 
 ```bash
-# 克隆 ZWRT 仓库（nnp 分支）
-git clone -b nnp https://github.com/fxfall/ZWRT.git
+# 克隆 ZWRT 仓库
+git clone https://github.com/fxfall/ZWRT.git
 cd ZWRT
 
 ./scripts/feeds update -a

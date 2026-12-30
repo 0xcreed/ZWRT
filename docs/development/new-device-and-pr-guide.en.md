@@ -1,23 +1,23 @@
-# ZWRT (`nnp` Branch) New Board Porting & Pull Request Standards
+# ZWRT New Board Porting & Pull Request Standards
 
 [简体中文](new-device-and-pr-guide.md) | **English** · [Back to Project Root](../../README.en.md) · [Documentation](../README.en.md)
 
-This document defines the unified engineering standards and acceptance gates for submitting **new board ports, kernel driver fixes, NNP external microcode modules, userspace utilities, and LuCI app Pull Requests (PRs)** to the ZWRT **`nnp`** branch (Linux `7.3.10` + clean-room open-source **NNP** bare-metal microcode & unified driver stack + `PC [4096..8176)` dynamic external instruction slots + decoupled 7-package userspace + `ZX279131` standalone target).
+This document defines the unified engineering standards and acceptance gates for submitting **new board ports, kernel driver fixes, NNP external microcode modules, userspace utilities, and LuCI app Pull Requests (PRs)** to this project (Linux `7.3.10` + fully open-source **NNP** unified driver stack + `nnp-firmware` independent precompiled microcode + `PC [4096..8176)` dynamic external instruction slots + decoupled 7-package userspace + `ZX279131` standalone target).
 
 > [!IMPORTANT]
-> **Read this guide in full before opening a PR.** Submissions that violate factory partition protection, board-file isolation, `100% 0-offset` owner-patch folding, or the **NNP external instruction slot `Register → Validate → Arm → Observe → Scrub` lifecycle** cannot be merged directly.
+> **Read this guide in full before opening a PR.** Submissions that violate factory partition protection, board-file isolation, `100% 0-offset` owner-patch folding, or the **NNP external instruction slot `Validate → Arm → Observe → Scrub` lifecycle** cannot be merged directly.
 
 ---
 
-## 1. PR Review Lanes & Target Branch
+## 1. PR Review Lanes
 
-1. **Target Branch**: Submit NNP architecture features, external offload modules, fixes, and board ports against the **`nnp`** branch.
+1. **Scope**: Submit board ports, driver fixes, external offload modules, userspace updates, and LuCI improvements as Pull Requests against the repository's default branch.
 2. **Three-Tier Review Lanes (`Green` / `Yellow` / `Red`)**:
 
 | Lane | Touched Paths | Core Admission Criteria |
 | :--- | :--- | :--- |
 | **Green Lane**<br>*(Community board drop-in, fast-track review)* | Standalone board `.dts` + `image/boards/community/<vendor>_<model>.mk` (or `target/linux/zx279131/image/boards/*.mk`; optional `docs/flashing/ttl-flash-<model>.md`, `README.md`, `README.en.md`) | Wildcard-loaded with zero edits to shared `Config.in` or `pon-onus.mk`. If a new peripheral (new BOSA calibration, PHY/SerDes table, or generic helper) is required, extend shared modules via **generic DT properties** in a separate commit — **never hardcode `board_name` checks**. Attach OEM hardware evidence. |
-| **Yellow Lane**<br>*(Userspace packages, external offload modules & LuCI)* | `package/zte/*`, `package/fxfall/*`, `package/kernel/zte-nnp-*`, `package/zx279131/*`, `feeds/luci/*` | Respect the **7-package × 9 standalone native ELF** boundaries (never copy `.c` files across packages, never re-bundle business logic into `zte-core`, zero `libm` in hot-path commands/daemons); C11 builds must pass `-Wall -Wextra` with zero warnings; external NNP microcode modules must register in [`nnp-ext-hooks-slot-ledger.en.md`](../architecture/nnp-ext-hooks-slot-ledger.en.md) and pass zero-residue unload verification. |
+| **Yellow Lane**<br>*(Userspace packages, external offload modules & LuCI)* | `package/zte/*`, `package/fxfall/*`, `package/kernel/zte-nnp-*`, `package/zx279131/*`, `feeds/luci/*` | Respect the **7-package × 9 standalone native ELF** boundaries (never copy `.c` files across packages, never re-bundle business logic into `zte-core`, zero `libm` in hot-path commands/daemons); C11 builds must pass `-Wall -Wextra` with zero warnings; external NNP microcode modules must use `<zte/nnp_ext_api.h>` and pass zero-residue unload verification. |
 | **Red Lane**<br>*(Kernel patches, shared `.dtsi`, core `kmod-nnp`, `base-files`)* | `target/linux/zte/patches-7.3/*`, `package/kernel/nnp/*`, `*.dtsi`, `config-7.3`, `target/linux/zte/base-files/*`, `include/*` | Open an Issue explaining root cause first when non-trivial. All patches must apply with **`100% 0-offset / 0-fuzz`** (`patch -p1 -F0`), fixes to existing ZTE drivers must be **folded back into their owning patch** (no stacked `7xx-fix-*` fragments), and core NNP/ext-hook changes must compile with zero warnings on both `ZX279133` and `ZX279132` and pass `zwrt-ppu-selftest --all` (`FAIL=0`). |
 
 ---
@@ -95,8 +95,8 @@ TARGET_DEVICES += vendor_modelname
 
 1. **7-Package Decoupled Userspace**: Keep changes scoped to their owning package (`zte-core`, `zte-client-limits`, `zte-wan-ports`, `npu-qos`, `sqm-npu-policy`, `zte-pon-tools`, `zte-fwslot`); never set `DEFAULT:=y` on hardware-specific packages.
 2. **`100% 0-offset / 0-fuzz` & Owner-Patch Folding**: All patches in `target/linux/zte/patches-7.3/` must apply cleanly with `patch -p1 -F0`. Fold bug fixes directly into their owning driver patch rather than stacking `7xx-fix-*` patches.
-3. **NNP Dynamic External Slot `Register → Validate → Arm → Scrub` Lifecycle (`PC [4096..8176)`)**:
-   - **Register**: Log every external hook or `SPA_PROG` module in [`../architecture/nnp-ext-hooks-slot-ledger.en.md`](../architecture/nnp-ext-hooks-slot-ledger.en.md) before coding (pool `PC [4096..8176)` = `4,080` slots shared across both SoCs; up to 32 regular hooks of `5..50` slots and up to 4 `SPA_PROG` programs of `5..256` slots; full API in [`../architecture/nnp-architecture-and-ext-hooks.en.md`](../architecture/nnp-architecture-and-ext-hooks.en.md)).
+3. **NNP Dynamic External Slot `Validate → Arm → Scrub` Lifecycle (`PC [4096..8176)`)**:
+   - **Slot Pool**: Use the dynamic slot allocator via `<zte/nnp_ext_api.h>` (pool `PC [4096..8176)` = `4,080` slots shared across both SoCs; up to 32 regular hooks of `5..50` slots and up to 4 `SPA_PROG` programs of `5..256` slots).
    - **Validate & Arm**: Never hardcode main-firmware anchor PCs — call `zte_npu_ext_hook_register()` or `zte_npu_ext_spa_prog_register()` with 0-based forward relative jumps and `static_assert` bounds. Keep `>= 1-NOP` RAW spacing and zero `0x533` / `bank2[48..51]` / nested `CALL` / `TRAP` / `LOOP` / embedded `IDLE`. The core writes & verifies high IRAM before `-ESTALE`-checked atomic anchor patching.
    - **Scrub**: On device unplug or `rmmod`, symmetrically call `unregister()` so the core restores predecessor JMP / Pass 1 SPA → drains `ME_NOT_IDLE` → scrubs 100% of allocated slots to `IDLE` (`0x0018000000000040ULL`) → frees bitmap (`free_slots=4080/4080, active=0/32`).
 
@@ -111,7 +111,7 @@ TARGET_DEVICES += vendor_modelname
 5. Adding `ubifs` to `target/linux/zte/Makefile` `FEATURES` or setting `DEFAULT:=y` on board-specific packages.
 6. Any patch line offset/fuzz (`patch -p1 -F0` failure), un-folded `7xx-fix-*` patch stacking, or new compiler warnings.
 7. Violating the 7-package userspace boundaries or linking `libm` into hot-path daemons.
-8. Unregistered external microcode modules (missing [`nnp-ext-hooks-slot-ledger.en.md`](../architecture/nnp-ext-hooks-slot-ledger.en.md) entry), direct raw IRAM/ZCAM/ERAM writes bypassing `nnp_ext_api.h`, hardcoded anchor PCs, missing `static_assert`s, forbidden opcodes (`0x533`/`bank2`/`CALL`/`LOOP`), or incomplete `ext_hooks` unload scrubbing (including leaving `&usb2/&usb3` enabled on USB-less boards).
+8. Direct raw IRAM/ZCAM/ERAM writes bypassing `<zte/nnp_ext_api.h>`, hardcoded anchor PCs, missing `static_assert`s, forbidden opcodes (`0x533`/`bank2`/`CALL`/`LOOP`), or incomplete `ext_hooks` unload scrubbing (including leaving `&usb2/&usb3` enabled on USB-less boards).
 9. Committing `.config`, `*.defconfig`, build artifacts, keys, or unredacted SN / LOID / MAC / PPPoE credentials / stock firmware dumps.
 10. Introducing closed-source `.ko` blobs (such as legacy `mt_wifi`), code obfuscation, or encrypted diagnostic archives.
 

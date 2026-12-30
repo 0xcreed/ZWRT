@@ -2,7 +2,7 @@
 
 **简体中文** | [English](selftest-and-troubleshooting.en.md) · [返回项目首页](../../README.md) · [文档目录](../README.md)
 
-ZWRT `nnp` 分支在所有 `ZX279133` / `ZX279132` 固件中内置了一站式 **NNP 硬件自检命令 `/usr/sbin/zwrt-ppu-selftest`** 与 7 包解耦专项诊断 CLI。**提交任何故障 Issue 前，请务必先在设备 SSH 终端执行下述自检与采集命令。**
+本项目在所有 `ZX279133` / `ZX279132` 固件中内置了一站式 **NNP 硬件自检命令 `/usr/sbin/zwrt-ppu-selftest`** 与 7 包解耦专项诊断 CLI。**提交任何故障 Issue 前，请务必先在设备 SSH 终端执行下述自检与采集命令。**
 
 ---
 
