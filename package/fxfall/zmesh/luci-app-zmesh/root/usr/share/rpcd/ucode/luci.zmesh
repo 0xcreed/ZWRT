@@ -435,7 +435,7 @@ function ctl_result(r, proto) {
 }
 
 /*
- * RoomPON (stock ZTE FTTR slaves) in the zte_oem module: zmesh.mod.call
+ * RoomPON (peer FTTR satellites) via the zte_oem module: zmesh.mod.call
  * through zmesh-ctl. Ops that wait for the slave answer with a ticket at
  * once; the page fetches the answer with roompon_result (no rpcd wait).
  * Answers are as the slave sent them.
@@ -1960,7 +1960,7 @@ function normalize_remote_radios(raw_radios, norm_proto, ov) {
 			chans = filter(default_channels(band), (c) => !level_only || band != '5g' || +c < 100 || +c >= 149 || c == 'auto');
 		if (!htmodes_known) {
 			modes = default_htmodes(band, htmode);
-			/* Stock units take only a width: one generation is enough */
+			/* Power-level-only peers take only a width: one generation is enough */
 			if (level_only)
 				modes = [ 'auto', ...filter(modes, (m) => replace(m, /[0-9]+$/, '') == replace(modes[0], /[0-9]+$/, '')) ];
 		}
@@ -4088,7 +4088,7 @@ const methods = {
 					c.disabled = it.set.disabled;
 				if (length(it.set.channel || '') && it.set.channel != 'auto' && live.channel != null && live.channel != +it.set.channel)
 					c.channel = it.set.channel;
-				/* A stock ZTE slave reports percent, an older version stored names */
+				/* A zte-1905 satellite reports percent; older configs stored level names */
 				const want_pl = (proto == 'zte-1905') ? ({ high: '100', middle: '60', low: '20' }[it.set.power_level || ''] ?? it.set.power_level) : it.set.power_level;
 				if (length(it.set.power_level || '') && length(live.power_level) && live.power_level != want_pl)
 					c.power_level = it.set.power_level;

@@ -5,12 +5,12 @@
  *      -I../src test_fpga132_olt.c ../src/loid_auth.c ../src/zx201_dba.c
  *
  * Verifies:
- *  1. OEM 16-byte struct fpga132_kreq + 7-byte READ (0x35) & 7-byte WRITE (0x36)
+ *  1. 16-byte struct fpga132_kreq + 7-byte READ (0x35) & 7-byte WRITE (0x36)
  *     byte-exact SPI framing (including 7th trailing latch clock byte = 0x00)
  *     and strict 15-bit 0x0000..0x4eff address bound (-EACCES on > 0x4eff / 25-bit).
  *  2. Quiet STANDBY when bitstream is missing and hot STANDBY -> READY activation
  *     via fpga132_olt_poll_standby() once sysfs fpga_state becomes "ready".
- *  3. Full OEM Get_Chip_Name() == 2 hardware initialization sequence:
+ *  3. Full ZX279132 FPGA OLT (native 1.244G CDR) hardware initialization sequence:
  *     - Fail-closed 0x4400 = 0x00000005 before MAC reset release
  *     - Mod 1 ETH_WRAP (0x0102..0x0106) + Mod 3 0x0807 == 0x00000003 (gii_cfg)
  *     - Mod 4 URSM (0x2009=0x11, 0x2313=1) + Mod 5 GREG/GURX/GDTX/TDMDBA
@@ -580,7 +580,7 @@ static void reset_sim_hw(void)
 	ctx.host_mac[4] = 0x44;
 	ctx.host_mac[5] = 0x55;
 
-	/* Seed OEM G7615/G100 FPGA readiness & telemetry registers */
+	/* Seed ZX279132 FPGA readiness & telemetry registers */
 	regs[FPGA132_REG_VERSION_DATA] = 0x23091501U;
 	regs[FPGA132_REG_INIT_STA] = 0x00000017U;
 	regs[FPGA132_REG_GPON_INIT_DONE] = 0x00000001U;
@@ -662,7 +662,7 @@ static void test_standby_and_hot_activation(void)
 	assert(strcmp(ctx.fpga_uid_str, "1320a5a55a5a07610100cafe") == 0);
 	assert(ctx.fpga_temp_valid);
 
-	/* Verify critical OEM 132 FPGA registers written during hw_init */
+	/* Verify critical ZX279132 FPGA registers written during hw_init */
 	assert(wlog[0].reg == FPGA132_REG_DTX_TX_CFG &&
 	       wlog[0].val == FPGA132_DTX_LASER_OFF_SAFE);
 	assert(regs[FPGA132_REG_GII_CFG] == FPGA132_GII_CFG_TX_RX_EN);

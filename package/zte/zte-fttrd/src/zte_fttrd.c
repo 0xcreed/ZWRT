@@ -121,12 +121,11 @@ static void fttr_sync_hw_upstream(struct fttr_ctx *ctx, bool force)
 #define FTTR_MC_UC_SYSFS	"/sys/class/net/fttr0/brport/multicast_to_unicast"
 
 /*
- * The stock G1615 bridge learns a multicast group only while its own
- * configuration has a bridged WAN (cspd set_brige_wan_exist() sets the flag
- * sub_handle_report() in its kernel checks). As an FTTR slave it has none: it
- * forwards the report but learns nothing, and br_multicast_ipv4_rcv() then
- * drops every frame to a multicast MAC, except for 224.0.0.x and a few fixed
- * groups. A frame to the client's own MAC passes as plain unicast.
+ * Downstream G1615 FTTR slave bridges only populate multicast forwarding entries
+ * when a bridged WAN is configured locally. In FTTR slave mode without one,
+ * IGMP reports are forwarded upstream without learning the group, so frames
+ * addressed to non-link-local multicast MACs are dropped on ingress while
+ * frames rewritten to the client's unicast MAC pass normally.
  */
 static bool fttr_onu_drops_mcast(const struct fttr_onu *o)
 {
@@ -335,7 +334,7 @@ static void load_uci_config(struct fttr_ctx *ctx)
 	ctx->native_auto = board_is("zte,g7615av5") ? FTTR_NATIVE_STOCK :
 			   board_is("zte,g7615v2") ? FTTR_NATIVE_G7615V2 :
 			   FTTR_NATIVE_LEGACY;
-	/* static DBA by default until live-verified; 0 = stock value (zte_fttr.config, rpcd and LuCI agree) */
+	/* static DBA by default until live-verified; 0 = default value (zte_fttr.config, rpcd and LuCI agree) */
 	ctx->cfg.dba_mode = FTTR_DBA_STATIC;
 	ctx->cfg.guaranteed_mbps = 0;
 	ctx->cfg.max_mbps = 0;
@@ -367,7 +366,7 @@ static void load_uci_config(struct fttr_ctx *ctx)
 						!strcmp(v, "1") ? FTTR_MC_UC_ON :
 						!strcmp(v, "0") ? FTTR_MC_UC_OFF :
 								  FTTR_MC_UC_AUTO;
-				/* Stock names; its Verify allows limit <= 16 and
+				/* UCI drift control bounds: limit <= 16 and
 				 * interval >= 100 ms. The step is limit / 2, so >= 2.
 				 */
 				if ((v = uci_lookup_option_string(u, s, "drift_control")))
@@ -486,7 +485,7 @@ static void fttr_status_dba(struct blob_buf *b)
 	blobmsg_add_string(b, "dba_fallback_reason",
 			   g_ctx.dba_hw ? "" : zx201_dba_reason_name(g_ctx.dba_reason));
 	t = blobmsg_open_table(b, "dba");
-	/* 0 = stock: assured 200000 B/s, max 1230 Mb/s */
+	/* 0 = default: assured 200000 B/s, max 1230 Mb/s */
 	blobmsg_add_u32(b, "guaranteed_mbps", g_ctx.cfg.guaranteed_mbps);
 	blobmsg_add_u32(b, "max_mbps", g_ctx.cfg.max_mbps);
 	blobmsg_add_u32(b, "fallbacks", g_ctx.dba_fallbacks);
@@ -1115,7 +1114,7 @@ static void omci_fd_cb(struct uloop_fd *u, unsigned int events)
 		omci_olt_handle_rx(&g_ctx);
 }
 
-/* Stock restarts its one-shot drift timer at the end of every pass */
+/* Restart the one-shot drift timer at the end of every pass */
 static void drift_timer_cb(struct uloop_timeout *t)
 {
 	bool run = g_ctx.cfg.enabled && g_ctx.laser_on &&
