@@ -113,7 +113,7 @@ function run_topo(fdb, net_maps, raw_nodes, opts) {
 	check(no_caps(remote({ ...caps, band: 'LAN' })) && no_caps(remote({ ...caps, conn_type: false })),
 	      'ignore capabilities on conflicting or malformed connection types');
 	for (let mode, gen in { '11n': 4, 'VHT80': 5, '802.11ax': 6, 'EHT320': 7, other: 0 })
-		check(remote({ phy_mode: mode }).wifi_gen === gen, 'OEM PHY mode ' + mode);
+		check(remote({ phy_mode: mode }).wifi_gen === gen, 'remote PHY mode ' + mode);
 	const local = run_topo({}, { ip_by_mac: {}, host_by_mac: {}, arp_alive: {} },
 		[ { al_mac: NODE_A, online: true, clients: [ { mac: CLI1, ...caps } ] } ],
 		{ wifi_clients: [ { mac: CLI1, conn_type: 'wifi', wifi_gen: 5, kv_11k: false, kv_11v: true } ] });

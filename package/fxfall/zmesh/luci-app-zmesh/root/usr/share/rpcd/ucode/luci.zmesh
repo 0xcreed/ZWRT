@@ -1891,7 +1891,7 @@ function infer_wifi_gen(phy_mode) {
 	const m = lc(phy_mode);
 	if (!length(m))
 		return 0;
-	/* OEM values include 802.11ax and HE80. "other" is not HE. */
+	/* Peer PHY mode strings include 802.11ax and HE80; "other" is not HE. */
 	if (match(m, /(^|[^a-z])(be|eht|wifi7)([^a-z]|$)/))
 		return 7;
 	if (match(m, /(^|[^a-z])(ax|he|wifi6e?)([^a-z]|$)/))
