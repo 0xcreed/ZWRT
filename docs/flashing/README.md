@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md) · [返回项目首页](../../README.md) · [文档目录](../README.md)
 
-本目录汇总 ZWRT 当前支持机型的 **TTL 串口防变砖注意事项、五种引导/分区方案对比及单机型刷机教程**（当前 **`nnp`** 分支仍处于测试状态，分区与刷机方式与主线 `next` 一致，实机 NNP 验收进度请以首页 [`README.md`](../../README.md#当前实机测试进度测试中) 为准）。
+本目录汇总 ZWRT 当前支持机型的 **TTL 串口防变砖注意事项、五种引导/分区方案对比及单机型刷机教程**（实机 NNP 验收进度请以首页 [`README.md`](../../README.md#当前实机测试进度测试中) 为准）。
 
 > [!WARNING]
 > **刷机前必读五条安全红线**
@@ -34,8 +34,8 @@
 
 | 机型 | Profile 名称 | 状态 | 分区 / 引导方案 | 默认固件产物 | 刷机教程 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **中兴 ZXSLC SR1010** | `zte_zxslc-sr1010` | <kbd>🟢 已验证</kbd> | 原厂双槽 (`41M×2` + `Plugin/.owrt`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sr1010.md](ttl-flash-sr1010.md) |
-| **中兴 ZXSLC SR1010 Max** | `zte_zxslc-sr1010-max` | <kbd>🟢 已验证</kbd> | 合并单槽 (`16M kernel + 106M ubi`) | `sysupgrade.bin` + `initramfs.itb` | [ttl-flash-sr1010.md](ttl-flash-sr1010.md) |
+| **中兴 ZXSLC SR1010** | `zte_zxslc-sr1010` | <kbd>🟢 已验证</kbd> | 原厂双槽 (`41M×2` + `Plugin/.owrt`) | `initramfs.itb`（传入外部引导文件后出 `sysupgrade.bin`） | [ttl-flash-sr1010.md](ttl-flash-sr1010.md) |
+| **中兴 ZXSLC SR1010 Max** | `zte_zxslc-sr1010-max` | <kbd>🟢 已验证</kbd> | 合并单槽 (`16M kernel + 106M ubi`) | `initramfs.itb`（传入外部引导文件后出 `sysupgrade.bin`） | [ttl-flash-sr1010.md](ttl-flash-sr1010.md) |
 | **中兴 ZXHN Z500** | `zte_zxhn-z500` (`zx279128`) | <kbd>🟡 部分可用</kbd> | `kernel2(mtd8) + openwrt(mtd9) + vendor_header(mtd13)` | `sysupgrade.bin` + `initramfs.uImage` | [ttl-flash-zxhn-z500.md](ttl-flash-zxhn-z500.md) |
 | **中兴 问天 BE7200 MAX** *(SR7420)* | `zte_zxslc-sr7420` | <kbd>🟡 部分可用</kbd> | 原厂双槽 (`80M×2` + `Plugin/.owrt`，A 槽原厂回退) | 传入外部文件后出 `sysupgrade.bin` | [ttl-flash-sr7420.md](ttl-flash-sr7420.md) · [硬件说明](sr7420.md) |
 

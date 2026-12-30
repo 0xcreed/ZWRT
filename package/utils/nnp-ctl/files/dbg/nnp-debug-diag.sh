@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# nnp-debug-diag.sh — ZWRT NNP / V1 / OEM One-Click Board Diagnostic Collector
+# nnp-debug-diag.sh — ZWRT NNP / V1 / Legacy One-Click Board Diagnostic Collector
 #
 # Safely snapshots live NPU debugfs telemetry (`FG-V2-W2-004` / `FG-142` locked,
 # zero raw `devmem`), `pon_status`, `ethtool -k/-S`, `br-lan` bridge topology,

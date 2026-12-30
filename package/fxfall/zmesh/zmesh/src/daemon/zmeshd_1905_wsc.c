@@ -863,7 +863,7 @@ static bool wsc_m1_admit(struct zmeshd_state *st, const uint8_t src_mac[6],
 }
 
 /*
- * Stock ZTE agents (G1615 multiapd) send one M1 per radio band and learn
+ * Compatible ZTE EasyMesh agents send one M1 per radio band and learn
  * one fronthaul BSS per WSC TLV of the M2, in TLV order; that order is the
  * "SSID index" of their ACD vendor queries (proto_zte_oem.c). Answer such
  * an M1 with every BSS of that band from st->fh, so the M2 and the ACD
@@ -892,10 +892,9 @@ static bool wsc_peer_is_zte(const struct zmeshd_state *st, const uint8_t src_mac
 }
 
 /*
- * M2 Manufacturer for a stock ZTE agent. multiapd (acd_client.c) enters
- * its ACD vendor phase after the M2 only when the M2 Manufacturer equals
- * (strcmp) an entry of its ZTE manufacturer list, which holds its own
- * manufacturer; with any other value it skips the vendor phase and
+ * M2 Manufacturer for a compatible ZTE agent: it enters its ACD vendor
+ * phase after the M2 only when the M2 Manufacturer matches its own
+ * manufacturer string; with any other value it skips the vendor phase and
  * enables its SSIDs by default. So echo the agent's own M1 Manufacturer;
  * when the M1 carried none, keep "ZWRT" (NULL).
  */

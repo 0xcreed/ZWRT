@@ -487,7 +487,7 @@ return view.extend({
 			E('div', { 'class': 'zfttr-card' }, [
 				E('div', { 'class': 'zfttr-head' }, [
 					E('h3', { 'class': 'zfttr-title' }, '端到端光纤分光节点拓扑图（' + (up.mode || 'GPON').toUpperCase() + ' 上行 + FTTR 下行）'),
-					dp.in_br_lan ? api.pill('ok', 'fttr0 已桥接 br-lan · 0-CPU ZFP + NPU ZCAM SDT 13 (0x0d) 硬件加速') : api.pill('warn', 'fttr0 未加入 br-lan')
+					dp.in_br_lan ? api.pill('ok', 'fttr0 已桥接 br-lan · 0-CPU NNP + NPU ZCAM SDT 13 (0x0d) 硬件加速') : api.pill('warn', 'fttr0 未加入 br-lan')
 				]),
 				E('div', { 'class': 'zfttr-topo-wrap' }, [
 					api.renderTopologySvg(data, self.selectedSn, function(onu) {

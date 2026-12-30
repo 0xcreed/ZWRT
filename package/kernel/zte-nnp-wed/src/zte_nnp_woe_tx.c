@@ -103,7 +103,7 @@ static void zte_woe_133_stage_one_tok_locked(struct zte_nnp_woe_band_ctx *bc,
 /*
  * Stage one recycled `(token_id, slot_pa)` pair in RAM without touching MMIO
  * doorbells. Call `zte_woe_133_commit_pairs_locked()` once at the end of the
- * batch to match Slot A (`zx279133-woe.c:zte_woe_tx_free_batch`).
+ * batch to amortize MMIO writes (`zte_woe_133_commit_pairs_locked`).
  * Caller holds `bc->tx_lock`.
  */
 static void zte_woe_133_stage_pair_locked(struct zte_nnp_woe_band_ctx *bc,
@@ -835,8 +835,8 @@ int zte_nnp_woe_txfree_batch(struct zte_nnp_woe_dev *w, const u16 *tokens,
 
 /*
  * Both ZX279133 (`TX_MODE=0x0b`) and ZX279132 (`MODE=0`) require the host to
- * mirror MT7916 WFDMA TX ring DIDX into WOE `TX_DMAD_RING_RD` & `TXD_RING_RD`
- * (Slot A `428`: `zte_woe_advance_tx_done_locked`). Without advancing both RD
+ * mirror MT7916 WFDMA TX ring DIDX into WOE `TX_DMAD_RING_RD` & `TXD_RING_RD`.
+ * Without advancing both RD
  * pointers, WOE stalls after `depth - stop_thd` (~1828) combined frames and
  * backpressures both `CPU_DMAD` (`cpu_full`) and NPU QMG (`qmg_enq_drop`).
  */
@@ -904,7 +904,7 @@ void zte_nnp_woe_maybe_wake_tx(struct zte_nnp_woe_band_ctx *bc)
 }
 
 /*
- * OEM g7615-ct np.ko lockstep contract: CPU_DMAD_WR may only be rewritten
+ * ZX279132 CPU_DMAD lockstep contract: CPU_DMAD_WR may only be rewritten
  * while HW RD == WR. Everything SW queued since (`cpu_dmad_prod`, the ready
  * WR) is published as one burst. Also acks CPU_DMAD_RD -> RD_UPD.
  * Caller holds `bc->tx_lock`.
@@ -1267,7 +1267,7 @@ irqreturn_t zte_nnp_woe_132_tx_irq_handler(int irq, void *data)
 		bc->tx_irq_empty_streak = 0U;
 	} else if (++bc->tx_irq_empty_streak >= ZTE_WOE_132_TX_STORM_LIMIT) {
 		/*
-		 * Storm guard (Slot B parity): mask at source + IRQ line, then
+		 * Storm guard: mask at source + IRQ line, then
 		 * re-arm after ZTE_WOE_132_TX_HEAL_MS. The 500us rx_didx_timer
 		 * keeps syncing TX done / kicking CPU_DMAD meanwhile.
 		 */

@@ -2,7 +2,7 @@
 
 **简体中文** | [English](build-guide.en.md) · [返回项目首页](../../README.md) · [文档目录](../README.md)
 
-ZWRT 严格遵循标准 ImmortalWrt 目录与构建规范，**无需任何外部构建包装脚本或私有 `*.defconfig`**，直接通过 `make menuconfig` 或 3 行最小 `.config` 即可编译全部支持机型（当前 `nnp` 分支仍处于测试状态，日常稳定使用请克隆 `next` 分支）。
+ZWRT 严格遵循标准 ImmortalWrt 目录与构建规范，**无需任何外部构建包装脚本或私有 `*.defconfig`**，直接通过 `make menuconfig` 或 3 行最小 `.config` 即可编译全部支持机型。
 
 ---
 
@@ -27,7 +27,7 @@ sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bis
 ## 二、克隆仓库并安装 Feeds
 
 ```bash
-# 克隆当前 NNP 测试分支（如需日常稳定主线，请将 -b nnp 改为 -b next）
+# 克隆 ZWRT 仓库（nnp 分支）
 git clone -b nnp https://github.com/fxfall/ZWRT.git
 cd ZWRT
 
@@ -94,7 +94,15 @@ make -j$(nproc)
 
 ## 四、特殊机型构建说明
 
-1. **`ZTE ZXSLC SR7420`（问天 BE7200 MAX）外部二进制传入**：
+1. **`ZTE ZXSLC SR1010 / SR1010 Max` 外部引导文件传入**：
+   - 仓库不随附 `sr1010-uboot.bin` 与 `sr1010-header.bin`。未传入两个环境变量时，构建会优雅降级为仅生成 `initramfs.itb`（不报错、不影响其他机型）。
+   - 生成可刷写 `squashfs-sysupgrade.bin` 时，请按 [`../flashing/ttl-flash-sr1010.md`](../flashing/ttl-flash-sr1010.md) 从本机备份提取后执行：
+     ```bash
+     SR1010_UBOOT_BIN=/path/to/sr1010-uboot.bin \
+     SR1010_HEADER_BIN=/path/to/sr1010-header.bin \
+     make -j$(nproc)
+     ```
+2. **`ZTE ZXSLC SR7420`（问天 BE7200 MAX）外部二进制传入**：
    - 仓库不随附 `sr7420-uboot.bin`（patched8）与 `sr7420-header.bin`。未传入两个环境变量时，构建会自动跳过生成 `squashfs-sysupgrade.bin`（避免破坏多机型 / CI 构建）。
    - 生成可刷写固件包时，请先按 [`../flashing/sr7420.md`](../flashing/sr7420.md) 与 [`../flashing/ttl-flash-sr7420.md`](../flashing/ttl-flash-sr7420.md) 校验两个文件的 SHA256，再执行：
      ```bash
@@ -102,7 +110,7 @@ make -j$(nproc)
      SR7420_HEADER_BIN=/path/to/sr7420-header.bin \
      make -j$(nproc)
      ```
-2. **`Skyworth SK-D849N CU` 按需开启 MT7916 Wi-Fi 6**：
+3. **`Skyworth SK-D849N CU` 按需开启 MT7916 Wi-Fi 6**：
    - 该机型底层已预留 PCIe RC、`32 MiB woe_ddr_reserved` 与只读 `"wlan"` 分区，若本机配备 MT7916 无线子卡，可在 `.config` 追加以下配置后执行 `make defconfig`：
      ```text
      CONFIG_PACKAGE_kmod-mt7915e=y

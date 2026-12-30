@@ -49,7 +49,7 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +	 * Skip the loopback-latch handshake when the SerDes option did not
 +	 * change, 30.0x75b5[3:0] is already armed (8), and 30.0x7580 is either
 +	 * in a valid mode for serdes_mode or 0x1f (normal SerDes-off state when
-+	 * copper is down; OEM phy_rlt8226_init_check only flags HiSGMII 0x12).
++	 * copper is down; only HiSGMII mode 0x12 is reported).
 +	 */
 +	if (!force && (dly & 0x000f) == 0x0008 && ctrl3_ok)
 +		return 0;
@@ -68,8 +68,8 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +	/*
 +	 * Poll PHY hold status (31.0xa434 BIT(2)) briefly; always release hold.
 +	 * Use read_poll_timeout() directly so an idle copper link does not log
-+	 * a spurious error via phy_read_mmd_poll_timeout() (OEM
-+	 * phy_rlt8226_serdes_setting_flow toggles BIT(14) without aborting).
++	 * a spurious error via phy_read_mmd_poll_timeout() (hardware SerDes
++	 * setup toggles BIT(14) without aborting).
 +	 */
 +	ret = read_poll_timeout(phy_read_mmd, val,
 +				val < 0 || (val & BIT(2)),
@@ -172,7 +172,7 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +		return val;
 +	if (ret < 0) {
 +		phydev_warn(phydev,
-+			    "ZTE RTL8221B OEM patch skipped: LAN_ON timeout (0xa420=0x%04x)\n",
++			    "ZTE RTL8221B PHY patch skipped: LAN_ON timeout (0xa420=0x%04x)\n",
 +			    val);
 +		return 0;
 +	}
@@ -188,7 +188,7 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +		return 0;
 +
 +	/*
-+	 * Load optional external OEM microcode directly without userspace
++	 * Load optional external PHY firmware patch directly without userspace
 +	 * sysfs fallback or missing-file warning spam; silently fall back to
 +	 * ROM defaults when the firmware file is not installed.
 +	 */
@@ -196,13 +196,13 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +				      &phydev->mdio.dev);
 +	if (ret < 0) {
 +		phydev_dbg(phydev,
-+			   "optional ZTE RTL8221B OEM patch %s not available (%d), using ROM 0x%04x\n",
++			   "optional ZTE RTL8221B PHY patch %s not available (%d), using ROM 0x%04x\n",
 +			   RTL8221B_ZTE_FW_NAME, ret, prev_ver);
 +		return 0;
 +	}
 +
 +	if (fw->size < sizeof(*hdr)) {
-+		phydev_warn(phydev, "ZTE RTL8221B OEM patch %s truncated (%zu bytes)\n",
++		phydev_warn(phydev, "ZTE RTL8221B PHY patch %s truncated (%zu bytes)\n",
 +			    RTL8221B_ZTE_FW_NAME, fw->size);
 +		ret = 0;
 +		goto out_release;
@@ -214,7 +214,7 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +	    le16_to_cpu(hdr->flags) != 0 ||
 +	    le32_to_cpu(hdr->phy_id) != RTL_8221B_VB_CG) {
 +		phydev_warn(phydev,
-+			    "ZTE RTL8221B OEM patch %s header mismatch (magic=0x%08x fmt=%u phy=0x%08x)\n",
++			    "ZTE RTL8221B PHY patch %s header mismatch (magic=0x%08x fmt=%u phy=0x%08x)\n",
 +			    RTL8221B_ZTE_FW_NAME, le32_to_cpu(hdr->magic),
 +			    le16_to_cpu(hdr->fmt_ver), le32_to_cpu(hdr->phy_id));
 +		ret = 0;
@@ -237,7 +237,7 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +	if (!total_cnt || total_cnt > RTL8221B_ZTE_FW_MAX_ENTRIES ||
 +	    fw->size != sizeof(*hdr) + payload_len) {
 +		phydev_warn(phydev,
-+			    "ZTE RTL8221B OEM patch %s invalid size (%zu bytes, entries=%zu)\n",
++			    "ZTE RTL8221B PHY patch %s invalid size (%zu bytes, entries=%zu)\n",
 +			    RTL8221B_ZTE_FW_NAME, fw->size, total_cnt);
 +		ret = 0;
 +		goto out_release;
@@ -246,7 +246,7 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +	calc_crc = crc32(~0U, fw->data + sizeof(*hdr), payload_len) ^ ~0U;
 +	if (calc_crc != le32_to_cpu(hdr->crc32)) {
 +		phydev_warn(phydev,
-+			    "ZTE RTL8221B OEM patch %s CRC32 mismatch (0x%08x != 0x%08x)\n",
++			    "ZTE RTL8221B PHY patch %s CRC32 mismatch (0x%08x != 0x%08x)\n",
 +			    RTL8221B_ZTE_FW_NAME, calc_crc,
 +			    le32_to_cpu(hdr->crc32));
 +		ret = 0;
@@ -275,7 +275,7 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +	}
 +	if (ret < 0) {
 +		phydev_warn(phydev,
-+			    "ZTE RTL8221B OEM patch skipped: patch_ready timeout (0xb800=0x%04x)\n",
++			    "ZTE RTL8221B PHY patch skipped: patch_ready timeout (0xb800=0x%04x)\n",
 +			    val);
 +		phy_modify_mmd(phydev, MDIO_MMD_VEND2, 0xb820, BIT(4), 0);
 +		ret = 0;
@@ -354,13 +354,13 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +	}
 +	if (ret < 0) {
 +		phydev_warn(phydev,
-+			    "ZTE RTL8221B OEM patch exit timeout (0xb800=0x%04x)\n",
++			    "ZTE RTL8221B PHY patch exit timeout (0xb800=0x%04x)\n",
 +			    val);
 +		ret = 0;
 +		goto out_release;
 +	}
 +
-+	/* Apply OEM post-patch AFE/DSP/2.5GBASE-T equalizer tuning. */
++	/* Apply post-patch AFE/DSP/2.5GBASE-T equalizer tuning. */
 +	ret = rtl8221b_zte_write_mmd_tbl(phydev, MDIO_MMD_VEND2,
 +					 post_mmd31, p31_cnt);
 +	if (ret < 0)
@@ -399,12 +399,12 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +	}
 +	if (ret < 0)
 +		phydev_warn(phydev,
-+			    "ZTE RTL8221B OEM patch soft-reset timeout (0xa400=0x%04x)\n",
++			    "ZTE RTL8221B PHY patch soft-reset timeout (0xa400=0x%04x)\n",
 +			    val);
 +	msleep(20);
 +
 +	phydev_info(phydev,
-+		    "ZTE RTL8221B OEM PHY patch 0x%04x loaded from %s (prev=0x%04x)\n",
++		    "ZTE RTL8221B PHY patch 0x%04x loaded from %s (prev=0x%04x)\n",
 +		    patch_ver, RTL8221B_ZTE_FW_NAME, prev_ver);
 +	ret = 1;
 +	goto out_release;
@@ -467,7 +467,7 @@ Subject: [PATCH] net: phy: realtek: RTL8221B SerDes and XMAC0 link fixes
 +	 * On ZTE ZX279132/ZX279133 cold boot (and boards without a dedicated
 +	 * PHY reset GPIO such as G7615/G7615V2), RTL8226/RTL8226B/RTL8221B
 +	 * host-side SerDes stays silent or stuck in HiSGMII until
-+	 * 30.0x75b5[3:0] == 8 is latched via OEM PHY_HOLD (31.0xa400 BIT(14)).
++	 * 30.0x75b5[3:0] == 8 is latched via PHY_HOLD (31.0xa400 BIT(14)).
 +	 * Preserve the SerDes option mode chosen above so 2500BASE-X-only
 +	 * rate-adapter boards (e.g. G7615AV5 behind ZX279201A) stay intact.
 +	 */

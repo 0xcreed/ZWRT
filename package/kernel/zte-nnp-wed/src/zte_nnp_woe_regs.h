@@ -3,10 +3,9 @@
  * zte_nnp_woe_regs.h — Silicon-Verified `ZX279133` & `ZX279132` WOE Register Map
  * and Byte-Exact `32 MiB woe_ddr` Static Partition Ledger (`v3.0`).
  *
- * Grounded against:
- *   - `03-SOC-HW-REGISTERS-AND-DEFAULTS.md` (`woe@19200000` / `WOE0/1`)
- *   - OEM `.data`-verified register offsets (`+0x4000..+0x5380` on `ZX279133`,
- *     `+0x000..+0x980` per core on `ZX279132`).
+ * Hardware register map:
+ *   - `woe@19200000` / `WOE0/1` register offsets (`+0x4000..+0x5380` on
+ *     `ZX279133`, `+0x000..+0x980` per core on `ZX279132`).
  *
  * Zero C bitfields (`FG-030`). Strict `__be32/__be16/__le32/__le16` isolation.
  */

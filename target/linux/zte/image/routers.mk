@@ -24,7 +24,7 @@ define Device/zte_zxslc-sr1010
   DEVICE_PACKAGES := $(ZTE_SR1010_COMMON_PACKAGES) \
 	zte-sr1010-shared-overlay \
 	luci-app-zte-fwslot luci-i18n-zte-fwslot-zh-cn
-  IMAGES := sysupgrade.bin
+  IMAGES := $(if $(and $(SR1010_UBOOT_BIN),$(SR1010_HEADER_BIN)),sysupgrade.bin)
   IMAGE/sysupgrade.bin := sr1010-firmware
 endef
 TARGET_DEVICES += zte_zxslc-sr1010
@@ -40,12 +40,12 @@ define Device/zte_zxslc-sr1010-max
   DEVICE_DTS := zx279133-sr1010-max
   BOARD_NAME := zte_zx279133-sr1010-max
   SUPPORTED_DEVICES := zte,zx279133-sr1010-max
-  KERNEL = kernel-bin | lzma | fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb | sr1010-kernel-slot 0x1000000
+  KERNEL = kernel-bin | lzma | fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb $(if $(and $(SR1010_UBOOT_BIN),$(SR1010_HEADER_BIN)),| sr1010-kernel-slot 0x1000000)
   KERNEL_INITRAMFS = kernel-bin | lzma | fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
   KERNEL_SIZE := 16384k
   DEVICE_PACKAGES := $(ZTE_SR1010_COMMON_PACKAGES) \
 	mtd ubi-utils nand-utils
-  IMAGES := sysupgrade.bin
+  IMAGES := $(if $(and $(SR1010_UBOOT_BIN),$(SR1010_HEADER_BIN)),sysupgrade.bin)
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
 endef
 TARGET_DEVICES += zte_zxslc-sr1010-max

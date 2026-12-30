@@ -56,7 +56,7 @@ u32 nnp_crc32_words59(const u64 *words, size_t count)
 	return ~crc;
 }
 
-/* Closed-form algebraic top-80 hardware micro-vector generator (FG-017: 0 OEM bytes!) */
+/* Closed-form algebraic top-80 hardware micro-vector generator */
 void nnp_hw_synthesize_tail80(u64 out_tail[NNP_TAIL80_SLOTS])
 {
 	u64 k, d;
@@ -524,7 +524,7 @@ int nnp_zcam_write_entry_slot(struct nnp_priv *priv,
 		goto out_gate;
 
 	/*
-	 * Silicon ZCAM readback (verified against OEM zx279133_zcam_access):
+	 * Silicon ZCAM readback protocol:
 	 *   1. CMD_READ (BIT(31)) must include identical (zblock, zcell, zaddr, wmask).
 	 *   2. Logical word w sits in descending readback regs:
 	 *      PPS+0x50050 + 4 * (15 - w) == PPS+0x5008c - 4 * w.
@@ -568,9 +568,9 @@ int nnp_zcam_write_entry(struct nnp_priv *priv,
 /*
  * FG-091 Silicon SMMU0 128-bit ERAM Block Writer & Verifier:
  *   1. `SMMU0_ADDR (0x48008)` for `CMD_WRITE (0x8c000000)` and `CMD_READ (0x0c000000)`
- *      takes bit-address `blk_addr << 7` (`zx279133-np.c:597, 902, 1951`).
- *   2. SMMU0 maps `w[3] -> r36`, `w[2] -> r37`, `w[1] -> r38`, `w[0] -> r39`
- *      (`zx279133-np.c:1916`), whereas `znp-schema-b` packs logical LE word 0
+ *      takes bit-address `blk_addr << 7`.
+ *   2. SMMU0 maps `w[3] -> r36`, `w[2] -> r37`, `w[1] -> r38`, `w[0] -> r39`,
+ *      whereas logical LE word 0 is packed first
  *      (`raw16[0..3]`, including `BIT(31)` hit-valid in `raw16[3] & 0x80`) for `r36`.
  */
 int nnp_eram_write_verify_blk16(struct nnp_priv *priv, u32 blk_addr,
@@ -1626,7 +1626,7 @@ static int nnp_red_prepare_locked(struct nnp_priv *priv)
 		       priv->nppt_base + NNP_RED_WOE_OUT_SHARE_MAX);
 		writel(0x60002000U,
 		       priv->nppt_base + NNP_RED_DESC_WATERMARK);
-		/* OEM f7005mv3 woeOtherSetting & Slot A 428 set 0x20088 = 0xffff1000 on 133 */
+		/* Set QMG WOE RED watermark (0x20088 = 0xffff1000) on ZX279133 */
 		writel(0xffff1000U,
 		       priv->nppt_base + NNP_QMG_WOE_RED_WATERMARK);
 
@@ -2974,7 +2974,7 @@ void nnp_hw_prepare_gephy_smac(struct nnp_priv *priv)
 	       priv->nppt_base + NNP_GEPHY_REFCLK_REG);
 	usleep_range(2000, 3000);
 
-	/* Pre-initialize internal SMAC0..3 out of reset (matching OEM hardware_prepare) */
+	/* Pre-initialize internal SMAC0..3 out of reset */
 	for (idx = 0U; idx <= 3U; ++idx) {
 		void __iomem *smac = priv->nppt_base + NNP_SMAC_BASE(idx);
 		void __iomem *runt_reg = priv->nppt_base + 0x0034U + 4U * idx;
@@ -3046,7 +3046,7 @@ void nnp_smac_link_up(struct nnp_priv *priv, unsigned int smac_idx,
 						 ((conf & ~0x6000U) | 0x8000U);
 
 	/*
-	 * Vendor smac_set_rx_flow(): obey link-partner 802.3x PAUSE frames
+	 * SMAC RX flow control: obey link-partner 802.3x PAUSE frames
 	 * on full-duplex link-up so bursts from Wi-Fi / 2.5G ports do not
 	 * overrun slower 1G receivers.
 	 */
@@ -3119,7 +3119,7 @@ static void nnp_tm_read_ssch_clock_params(struct nnp_priv *priv,
 	unsigned long nppt_hz = zx279133_nppt_rate_get();
 	u32 tm_hz;
 
-	/* ZX279132 SSCH runs on nppt_hz (500 MHz stock); ZX279133 runs on woe1-wclk*768/1000 (307.2 MHz stock) */
+	/* ZX279132 SSCH runs on nppt_hz (500 MHz nominal); ZX279133 runs on woe1-wclk*768/1000 (307.2 MHz nominal) */
 	if (priv->is_zx279132) {
 		tm_hz = nppt_hz ? (u32)nppt_hz : 500000000U;
 	} else {

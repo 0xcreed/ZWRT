@@ -11,7 +11,7 @@ This document defines the unified engineering standards and acceptance gates for
 
 ## 1. PR Review Lanes & Target Branch
 
-1. **Target Branch**: Submit NNP architecture features, external offload modules, fixes, and board ports against the **`nnp`** branch (use `next` for stable mainline).
+1. **Target Branch**: Submit NNP architecture features, external offload modules, fixes, and board ports against the **`nnp`** branch.
 2. **Three-Tier Review Lanes (`Green` / `Yellow` / `Red`)**:
 
 | Lane | Touched Paths | Core Admission Criteria |

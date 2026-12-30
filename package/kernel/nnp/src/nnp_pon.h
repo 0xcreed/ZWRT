@@ -5,7 +5,7 @@
  * Classifier, SN / RegID Normalizer & ITU-T G.987.3 / G.988 AES-CMAC / CRC32
  *
  * Shared identically across host C11 ASan/UBSan tests (`nnp/c11/tests/`),
- * `nnp-ctl`, and Slot C bare-metal `nnp.ko` (`< 512B` stack frame,
+ * `nnp-ctl`, and bare-metal `nnp.ko` (`< 512B` stack frame,
  * zero floating-point, zero dynamic allocation).
  */
 #ifndef NNP_PON_H
@@ -113,7 +113,7 @@ void nnp_pon_decode_itu_tx_meta4(uint32_t meta4, bool *out_enabled,
 				 uint16_t *out_gem_id);
 
 /*
- * Encode IEEE EPON / 10G-EPON uplink `metadata[4]` (`plat_132.ko:cpu_net_pon_set_desc`):
+ * Encode IEEE EPON / 10G-EPON uplink `metadata[4]`:
  *   `0x08000000 | ((((llid_idx << 4) | qid) & 0x1ff) << 16) | (llid_val & 0xffff)`
  */
 int nnp_pon_encode_epon_tx_meta4(uint8_t llid_idx, uint8_t qid,
@@ -172,7 +172,7 @@ int nnp_pon_parse_regid(const char *regid_in, uint8_t out_regid36[36]);
 
 /*
  * Pure-C11 `<512B`-stack AES-128, RFC 4493 AES-CMAC-128, ITU-T G.987.3 / G.9807.1
- * MSK/SK/OMCI_IK/PLOAM_IK/KEK derivation (`"PLOAMIntegrtyKey"` 16B OEM law!),
+ * MSK/SK/OMCI_IK/PLOAM_IK/KEK derivation (`"PLOAMIntegrtyKey"` 16B G.987.3 literal),
  * PLOAM 8B MIC, XG-PON OMCI 4B MIC, and GPON I.363.5 AAL5 OMCI CRC-32.
  */
 void nnp_pon_aes128_encrypt_block(const uint8_t key[16], const uint8_t in[16],

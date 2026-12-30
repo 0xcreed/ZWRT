@@ -4,7 +4,7 @@
  * 255-Entry Refcounted SDT 4 Next-Hop & Unified 256-Cell Physical ZCAM Engine
  *
  * Shared identically between host C11 ASan/UBSan tests (`nnp/c11/tests/`) and
- * Slot C bare-metal driver (`nnp.ko`).
+ * bare-metal driver (`nnp.ko`).
  *
  * Covers W3-G23 .. W3-G30 silicon contracts:
  *   - FG-W3-023: `nnp_leg_hw_abi.h` SDT 2/4 exact ABI lock, active caps gate, 0 256b ERAM (`FG-111`)
@@ -430,7 +430,7 @@ int nnp_idm_stage_tx_desc_body(uint64_t dma_addr, uint16_t frame_len,
 
 
 /*
- * W3-G79 (`FG-W3-079`): Stage-3 ZFP4 `SDT 14` (`ZCAM 16B -> 16B`, 4-way x 256)
+ * W3-G79 (`FG-W3-079`): Stage-3 NNP `SDT 14` (`ZCAM 16B -> 16B`, 4-way x 256)
  * Stateless Hierarchical ACL & `SDT 11` (`SMMU0 ERAM 64 x 16B`) Dynamic DSCP SQM
  * Policy C11 Rule Compiler & 4-Way Dual-CRC16 Anti-Collision Table Manager.
  */
@@ -521,7 +521,7 @@ int nnp_ft_compile_sdt14_acl_key(const struct nnp_leg_acl_rule_spec *spec,
 /* Legacy V1 ACL / SQM / WOE manager prototypes removed (superseded by `nnp_drv_core.c`). */
 
 /*
- * W3-G90 (`FG-W3-090a/b`): Stage-4 ZFP4 `SDT 12` (`ZCAM 8B -> 16B`, 4-way x 256)
+ * W3-G90 (`FG-W3-090a/b`): Stage-4 NNP `SDT 12` (`ZCAM 8B -> 16B`, 4-way x 256)
  * MT7916 0-CPU Wi-Fi Offload Engine (WOE) STA Table Compiler, Issue #190 Per-TID
  * TX A-MPDU BA Operational Bitmap In-Place Updater & 4-Way Dual-CRC16 Manager.
  */

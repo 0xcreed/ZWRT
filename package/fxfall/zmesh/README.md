@@ -72,8 +72,7 @@
 ```text
 .
 ├── docs/
-│   ├── ZMESH-EXT-V1-SPEC.md             # ZMesh-Ext v1 开放扩展协议规范 (OUI 02:5A:4D)
-│   └── ZERO-INJECT-PROTOCOLS-DEDUCTION.md # 双零注入组件 64 轮逆向推演与 18 项反证台账
+│   └── ZMESH-EXT-V1-SPEC.md             # ZMesh-Ext v1 开放扩展协议规范 (OUI 02:5A:4D)
 ├── zmesh/                               # 核心控制端与翻译器软件包
 │   ├── Makefile                         # OpenWrt 25.12 软件包与 7 模块 Kconfig 裁剪定义
 │   ├── Makefile.standalone              # 脱离 OpenWrt 的独立 POSIX C11 构建与 4 套 ASAN 测试

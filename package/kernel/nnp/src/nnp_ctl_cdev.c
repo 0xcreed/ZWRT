@@ -5,7 +5,7 @@
  * WOE / USB Offload Exports (`nnp_ext_api.h`).
  *
  * Strictly adheres to `< 512B` AArch64 stack frames via heap allocation for all
- * structs > 128B, and zero dependency on removed OEM control-plane layers.
+ * structs > 128B, and self-contained native control-plane handling.
  */
 #include <linux/compat.h>
 #include <linux/debugfs.h>

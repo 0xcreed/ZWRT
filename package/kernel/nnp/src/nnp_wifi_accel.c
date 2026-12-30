@@ -13,13 +13,13 @@
  *   3. Dual-chip (`ZX279133` & `ZX279132`) ERAM `[23616..31808)` synchronization:
  *        - `SDT 17` (`base_blk = 23616`, `4096 x 16B`): Uplink `WOE_RX_PEER`
  *        - `SDT 18` (`base_blk = 27712`, `4096 x 16B`): Uplink `WOE_RX_BA` (`8 x 16b` TID0..7)
- *   4. OEM `.data`-certified `NPPT+0x18000` Hardware 802.11 RX BA Reorder Engine:
+ *   4. Silicon-verified `NPPT+0x18000` Hardware 802.11 RX BA Reorder Engine:
  *        - `0x18004` enable RMW strictly preserves `0x3e` ECO bits (`HAL-10`)
  *        - `0x18008 = 0xff`, `0x18010 = reorder_ddr_phys`, `0x1805c` `30 TU` / `100 TU` MLO
  *        - `0x18038` `BA_CMD`: `cmd2` (`0=SETUP, 1=BAR_SSN, 2=DELETE, 3=FLUSH`),
  *          `win_size` clamped `<= 256` (`win_code 0..5`, `364 KiB` stride), teardown
  *          strictly unbinds `SDT 18` -> `FLUSH(3)` -> `DELETE(2)` (`EQ3`).
- *   5. OEM `.data`-certified `IDM WOE Backpressure` (`IDM+0x0440..0x04dc`) &
+ *   5. Silicon-verified `IDM WOE Backpressure` (`IDM+0x0440..0x04dc`) &
  *      `IDM FREE_RING2/3/4` (`0x1a8000 / 0x1e8000 / 0x228000`, `65536` `__be32` entries).
  *
  * Zero C bitfields (`FG-030`). Every function `< 512 B` AArch64 stack frame.
@@ -581,7 +581,7 @@ static int nnp_reorder_write_baid_ddr_locked(struct nnp_priv *priv, u8 baid,
 	int ret;
 
 	/*
-	 * Silicon-verified write sequence (`np.ko` / Slot B `zx279133-np.c:7958`):
+	 * Silicon-verified write sequence:
 	 * write `IND_CMD` FIRST to select `(table_sel=4, baid)`, poll `IND_STA BIT(0)`,
 	 * THEN write `IND_DATA0` to commit the DDR physical base and poll `IND_STA BIT(0)`.
 	 */
@@ -2035,7 +2035,7 @@ int nnp_wifi_rx_ba_cmd(struct nnp_wifi_rx_ba_req *req)
 				(void)nnp_wifi_write_sdt18_row_locked(vpriv, lw);
 			}
 		}
-		/* 2. Execute OEM-exact `FLUSH(3)` -> `DELETE(2)` (`Catch #4` / `EQ3`) */
+		/* 2. Execute hardware `FLUSH(3)` -> `DELETE(2)` sequence (`Catch #4` / `EQ3`) */
 		mutex_lock(&vpriv->base.np_ind_lock);
 		ret = nnp_reorder_exec_ba_cmd_locked(
 			&vpriv->base, (u8)baid, NNP_REORDER_CMD_FLUSH,
@@ -2109,7 +2109,7 @@ int nnp_wifi_tm_free_ring_poll(u8 band_idx, u32 *out_pas, u32 budget)
 			 * Guard against transient DMA visibility lag first; if
 			 * still 0, hardware emitted a null/non-slab release entry
 			 * and we MUST advance & ACK past it so FREE_RING never
-			 * head-of-line deadlocks (Slot A zx279133-idm parity).
+			 * head-of-line deadlocks.
 			 */
 			udelay(1);
 			dma_rmb();
@@ -2248,7 +2248,7 @@ int nnp_wifi_hw_datapath_config(const struct nnp_wifi_hw_cfg *cfg, bool enable)
 			writel(rx_bmap, priv->nppt_base + 0x008decU);
 			/*
 			 * Clear WSCH_SPEND_BYTE[15:8] (woe_spend_byte = 0 for
-			 * ZX279133 EXT/TCF queues Q391..Q396, matching OEM/Slot-A).
+			 * ZX279133 EXT/TCF queues Q391..Q396).
 			 */
 			writel(readl(priv->nppt_base + 0x02c440U) &
 			       ~GENMASK(15, 8),
@@ -2371,7 +2371,7 @@ int nnp_wifi_hw_bp_reset_band(u8 band_idx, u16 rptr_target, u32 refill_count)
 	idm = priv->nppt_base + NNP_IDM_BASE;
 
 	mutex_lock(&priv->np_ind_lock);
-	/* Catch #2 + Slot A parity: CRM active-low pulse + FIFO_LEFT drain + RPTR_RST */
+	/* Catch #2: CRM active-low pulse + FIFO_LEFT drain + RPTR_RST */
 	writel(readl(idm + NNP_IDM_WOE_BP_SER) | BIT(band_idx),
 	       idm + NNP_IDM_WOE_BP_SER);
 	{

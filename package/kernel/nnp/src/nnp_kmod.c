@@ -1528,7 +1528,7 @@ static int nnp_se_parser_write1_locked(struct nnp_priv *priv,
 #define NNP_SMMU0_CMD_READ64        0x08000000U
 #define NNP_SMMU0_WORDS             4U
 #define NNP_SE_FAST_STAT_SDT        0x1dU
-#define NNP_SE_FAST_STAT_BASE_BLK   0x9081U /* OEM STAT pool (36993..38016), zero overlap with SDT 26 (36864) & PLCR (40960/45056) */
+#define NNP_SE_FAST_STAT_BASE_BLK   0x9081U /* Hardware STAT pool (36993..38016), zero overlap with SDT 26 (36864) & PLCR (40960/45056) */
 #define NNP_SE_FAST_STAT_STRIDE     64U
 
 static int nnp_smmu0_write128_locked(struct nnp_priv *priv, u32 addr_ind,
@@ -1765,7 +1765,7 @@ static int nnp_smmu0_read_clear_once_locked(struct nnp_priv *priv,
 	if (ret)
 		return ret;
 	/*
-	 * Matches OEM `__zx279133_smmu0_read_active()` reversed word order:
+	 * Hardware SMMU0 reversed word order:
 	 * `data[3]` reads `NNP_SMMU0_RDATA + 0`, whose bit 31 is the age hit.
 	 */
 	rdata0 = readl(priv->pps_base + NNP_SMMU0_RDATA);
@@ -2447,8 +2447,8 @@ static int nnp_cb_plcr_init_sdt26(void *ctx, uint32_t base_blk, uint32_t depth)
 		 * ZX279133/279132 SDT 26 (PLCR, st_mode=3, depth=1, stat_base=9<<12):
 		 * MUST be programmed via the SE_STAT SDT indirect window
 		 * (PPS+0x58804..0x58818), NOT SE_PARSER (PPS+0x40004). On a
-		 * pure de-OEM cold boot (without OEM npu.ko leaving SE_STAT[26]
-		 * populated), an empty SE_STAT[26] causes se_stat_003(26) to
+		 * cold boot (with uninitialized SE_STAT[26]), an empty
+		 * SE_STAT[26] causes se_stat_003(26) to
 		 * wedge all 8 MEs + IDM on the very first policed packet.
 		 */
 		static const u32 plcr_stat_node[2] = {
@@ -2483,7 +2483,7 @@ static int nnp_cb_plcr_init_sdt26(void *ctx, uint32_t base_blk, uint32_t depth)
 	nnp_pps_agclk_put(priv, agclk);
 	/*
 	 * Must program SE_STAT SDT 0x1d AFTER 0x280015=1 soft-init completes
-	 * (matches Slot A order: se_plcr_init -> se_sdt_create(0x1d) -> runtime_prepare).
+	 * (init order: se_plcr_init -> se_sdt_create(0x1d) -> runtime_prepare).
 	 */
 	if (st & BIT(0)) {
 		int stat_rc = nnp_se_fast_stat_init_locked(priv);
@@ -7757,9 +7757,8 @@ static struct platform_driver nnp_platform_driver = {
 };
 
 /*
- * Strict mutual exclusion (`FG-MC-11`): prevents simultaneous binding across
- * OEM `npu.ko`/`npu-pon.ko`, V1 `nnp.ko`, V2 baseline
- * `nnp.ko`, and V2 math-compressed `nnp.ko`!
+ * Strict mutual exclusion (`FG-MC-11`): prevents simultaneous binding of
+ * conflicting NPU drivers on the same hardware device.
  */
 static int __init nnp_module_init(void)
 {

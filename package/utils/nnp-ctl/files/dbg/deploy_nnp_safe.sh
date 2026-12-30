@@ -1,12 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# deploy_nnp_safe.sh — ZWRT NNP Safe Hot-Deployment & 1-Click OEM/V1 Rollback Script
+# deploy_nnp_safe.sh — ZWRT NNP Safe Hot-Deployment & 1-Click Legacy/V1 Rollback Script
 #
 # Silicon Red-Line & Counter-Proof Guarantees (`CP-DBG-04`):
-#   - Supports live cutover from BOTH cold-boot OEM stack (`zte-pond` + `firewall`
+#   - Supports live cutover from BOTH cold-boot legacy stack (`zte-pond` + `firewall`
 #     `fnoffload.ko` + `npu-pon.ko` + `zx279133-ge.ko` + `npu.ko` platform unbind
 #     on `zx279133-eth`) AND V1 baseline (`nnp.ko`), recording
-#     `prev_stack=oem|v1` in `$BACKUP_DIR/state/meta.env` + UBIFS `sync`.
+#     `prev_stack=legacy|v1` in `$BACKUP_DIR/state/meta.env` + UBIFS `sync`.
 #   - `FG-082`: Keeps `fg082_keep_clk_floor=1` on ZX279133 during `.ko` cutover so
 #     NPPT bus clocks NEVER drop `enable_count -> 0` (preventing ~1s board hard reset).
 #   - Re-enslaves UCI `br-lan` member ports (e.g. `lan1..lan3`) into `br-lan`
@@ -14,7 +14,7 @@
 #     and triggering `ifup wan`, then restarts `firewall` & `zte-pond`.
 #   - `FG-139`: Verifies `NETIF_F_{IP,IPV6,HW}_CSUM` remain OFF on LAN & `pon` netdevs.
 #   - Terminal-detached background `.ko` switch (`nohup`) with Dead-Man's-Switch
-#     symmetric auto-rollback to `prev_stack` (`oem` or `v1`) if not confirmed.
+#     symmetric auto-rollback to `prev_stack` (`legacy` or `v1`) if not confirmed.
 
 set -eu
 
@@ -35,10 +35,10 @@ Options:
   --backup-dir <dir>           Explicit backup directory (default: /root/nnp-v1-backup-latest)
   --deadman-sec <sec>          Auto-rollback timer if cutover not confirmed (default: 60, 0=off)
   --confirm                    Disarm active dead-man's-switch rollback timer after verifying SSH/WAN
-  --rollback                   Immediately roll back from NNP to previous OEM or V1 stack
-  --to-v1                      Explicitly switch from OEM/V2 to V1 nnp.ko
+  --rollback                   Immediately roll back from NNP to previous legacy or V1 stack
+  --to-v1                      Explicitly switch from legacy/V2 to V1 nnp.ko
   --bg-cutover                 (Internal) Detached background cutover worker
-  --dry-run-sim <workdir>      Run full offline simulated OEM + V1 cutover & auto-rollback self-test
+  --dry-run-sim <workdir>      Run full offline simulated legacy + V1 cutover & auto-rollback self-test
   --sim-fail-v2                (With --dry-run-sim) Inject V2 load failure to test auto-rollback
 EOF
 }
@@ -108,7 +108,7 @@ detect_current_stack() {
 	if [ -n "$ROOT_PREFIX" ]; then
 		if [ -r "${ROOT_PREFIX}/tmp/mock_kmod_state" ]; then
 			if grep -q "ACTIVE_KMOD=npu.ko" "${ROOT_PREFIX}/tmp/mock_kmod_state"; then
-				echo "oem"
+				echo "legacy"
 				return 0
 			fi
 			if grep -q "ACTIVE_KMOD=nnp.ko" "${ROOT_PREFIX}/tmp/mock_kmod_state"; then
@@ -129,7 +129,7 @@ detect_current_stack() {
 	elif lsmod | grep -q "^nnp "; then
 		echo "v1"
 	elif [ -d "/sys/bus/platform/drivers/zx279133-eth" ] || lsmod | grep -q "^npu "; then
-		echo "oem"
+		echo "legacy"
 	else
 		echo "v1"
 	fi
@@ -337,10 +337,10 @@ quiesce_prev_stack() {
 			fi
 		}
 	fi
-	# OEM `npu.ko` is often pinned by `mt7915e`/`tun` symbol refcounts: unbind `zx279133-eth`!
+	# Legacy `npu.ko` may be pinned by `mt7915e`/`tun` symbol refcounts: unbind `zx279133-eth`!
 	nppt_dev="$(find_bound_pdev /sys/bus/platform/drivers/zx279133-eth)"
 	if [ -n "$nppt_dev" ]; then
-		printf 'oem_nppt_pdev=%s\n' "$nppt_dev" >> "$bdir/state/meta.env"
+		printf 'legacy_nppt_pdev=%s\n' "$nppt_dev" >> "$bdir/state/meta.env"
 		printf '%s' "$nppt_dev" > /sys/bus/platform/drivers/zx279133-eth/unbind || return 1
 	fi
 	if lsmod | grep -q "^npu "; then
@@ -369,9 +369,9 @@ do_backup_baseline() {
 		echo "[FAIL] Missing V1 baseline $kdir/nnp.ko" >&2
 		return 1
 	fi
-	for oem_ko in npu.ko zx279133-ge.ko npu-pon.ko fnoffload.ko; do
-		if [ -f "$kdir/$oem_ko" ]; then
-			cp -pf "$kdir/$oem_ko" "$bdir/kmod/$oem_ko"
+	for legacy_ko in npu.ko zx279133-ge.ko npu-pon.ko fnoffload.ko; do
+		if [ -f "$kdir/$legacy_ko" ]; then
+			cp -pf "$kdir/$legacy_ko" "$bdir/kmod/$legacy_ko"
 		fi
 	done
 	if [ -f "${ROOT_PREFIX}/usr/sbin/nnp-ctl" ]; then
@@ -381,9 +381,9 @@ do_backup_baseline() {
 		cp -prf "${ROOT_PREFIX}/lib/firmware/zte/${chip}" "$bdir/fw/"
 	fi
 
-	oem_nppt="$(find_bound_pdev "${ROOT_PREFIX}/sys/bus/platform/drivers/zx279133-eth")"
-	printf 'chip=%s\nprev_stack=%s\noem_nppt_pdev=%s\ntimestamp=%s\n' \
-		"$chip" "$cur_stack" "$oem_nppt" "$(date -u +%Y%m%dT%H%M%SZ)" \
+	legacy_nppt="$(find_bound_pdev "${ROOT_PREFIX}/sys/bus/platform/drivers/zx279133-eth")"
+	printf 'chip=%s\nprev_stack=%s\nlegacy_nppt_pdev=%s\ntimestamp=%s\n' \
+		"$chip" "$cur_stack" "$legacy_nppt" "$(date -u +%Y%m%dT%H%M%SZ)" \
 		> "$bdir/state/meta.env"
 	run_sync
 	echo "[OK] Baseline (prev_stack=$cur_stack) backed up to $bdir (UBIFS synced)"
@@ -394,12 +394,12 @@ do_rollback_baseline() {
 	force_target="${2:-}"
 	kdir="$(find_kmod_dir)"
 	target_stack="v1"
-	oem_nppt=""
+	legacy_nppt=""
 
 	if [ -r "$bdir/state/meta.env" ]; then
 		st="$(sed -n 's/^prev_stack=//p' "$bdir/state/meta.env" | head -n 1)"
 		[ -n "$st" ] && target_stack="$st"
-		oem_nppt="$(sed -n 's/^oem_nppt_pdev=//p' "$bdir/state/meta.env" | tail -n 1)"
+		legacy_nppt="$(sed -n 's/^legacy_nppt_pdev=//p' "$bdir/state/meta.env" | tail -n 1)"
 	fi
 	[ -n "$force_target" ] && target_stack="$force_target"
 
@@ -425,13 +425,13 @@ do_rollback_baseline() {
 			rmmod nnp || true
 		fi
 
-		if [ "$target_stack" = "oem" ] && { lsmod | grep -q "^npu " || [ -f "$kdir/npu.ko" ]; }; then
+		if [ "$target_stack" = "legacy" ] && { lsmod | grep -q "^npu " || [ -f "$kdir/npu.ko" ]; }; then
 			if ! lsmod | grep -q "^npu " && [ -f "$kdir/npu.ko" ]; then
 				insmod "$kdir/npu.ko" || true
 			fi
-			if [ -n "$oem_nppt" ] && [ -w "/sys/bus/platform/drivers/zx279133-eth/bind" ] && \
-			   [ ! -e "/sys/bus/platform/drivers/zx279133-eth/$oem_nppt" ]; then
-				printf '%s' "$oem_nppt" > /sys/bus/platform/drivers/zx279133-eth/bind 2>/dev/null || true
+			if [ -n "$legacy_nppt" ] && [ -w "/sys/bus/platform/drivers/zx279133-eth/bind" ] && \
+			   [ ! -e "/sys/bus/platform/drivers/zx279133-eth/$legacy_nppt" ]; then
+				printf '%s' "$legacy_nppt" > /sys/bus/platform/drivers/zx279133-eth/bind 2>/dev/null || true
 			fi
 			if ! lsmod | grep -q "^zx279133_ge " && [ -f "$kdir/zx279133-ge.ko" ]; then
 				insmod "$kdir/zx279133-ge.ko" 2>/dev/null || true
@@ -449,7 +449,7 @@ do_rollback_baseline() {
 			fi
 		fi
 	else
-		if [ "$target_stack" = "oem" ]; then
+		if [ "$target_stack" = "legacy" ]; then
 			printf 'ACTIVE_KMOD=npu.ko\n' > "${ROOT_PREFIX}/tmp/mock_kmod_state"
 		else
 			printf 'ACTIVE_KMOD=nnp.ko\n' > "${ROOT_PREFIX}/tmp/mock_kmod_state"
@@ -593,7 +593,7 @@ EOF
 
 	printf 'zte,zx279133\n' > "$sim/proc/device-tree/compatible"
 	printf 'okay\n' > "$sim/proc/device-tree/pon_status"
-	printf 'MOCK_OEM_KO' > "$sim/lib/modules/mock/npu.ko"
+	printf 'MOCK_LEGACY_KO' > "$sim/lib/modules/mock/npu.ko"
 	printf 'MOCK_V1_KO' > "$sim/lib/modules/mock/nnp.ko"
 	printf 'MOCK_V2_KO' > "$sim/lib/modules/mock/nnp.ko"
 	printf '#!/bin/sh\nexit 0\n' > "$sim/usr/sbin/nnp-ctl"
@@ -604,16 +604,16 @@ EOF
 	cp -pf "$repo_root/npu-sdk/dist/v2/zx279133/nnp.bin" "$sim/lib/firmware/nnp/zx279133/nnp.bin"
 	cp -pf "$repo_root/npu-sdk/dist/v2/zx279133/SHA256SUMS" "$sim/lib/firmware/zte/zx279133/SHA256SUMS"
 
-	# 1. Cold-boot OEM (`npu.ko`) -> V2 cutover + failure auto-rollback back to OEM!
+	# 1. Cold-boot legacy (`npu.ko`) -> V2 cutover + failure auto-rollback back to legacy!
 	printf 'ACTIVE_KMOD=npu.ko\n' > "$sim/tmp/mock_kmod_state"
 	ln -sf /tmp "$sim/sys/bus/platform/drivers/zx279133-eth/15000000.nppt"
-	bdir_oem="$sim/root/nnp-oem-backup"
-	sh "$0" --root-prefix "$sim" --backup-dir "$bdir_oem" --deadman-sec 0
+	bdir_legacy="$sim/root/nnp-legacy-backup"
+	sh "$0" --root-prefix "$sim" --backup-dir "$bdir_legacy" --deadman-sec 0
 	grep -q "nnp.ko" "$sim/tmp/mock_kmod_state"
-	grep -q "prev_stack=oem" "$bdir_oem/state/meta.env"
+	grep -q "prev_stack=legacy" "$bdir_legacy/state/meta.env"
 	grep -q "BR_LAN=lan1,lan2,lan3" "$sim/tmp/mock_net_state"
 	grep -q "WAN_DEV=lan4" "$sim/tmp/mock_net_state"
-	sh "$0" --root-prefix "$sim" --rollback --backup-dir "$bdir_oem"
+	sh "$0" --root-prefix "$sim" --rollback --backup-dir "$bdir_legacy"
 	grep -q "ACTIVE_KMOD=npu.ko" "$sim/tmp/mock_kmod_state"
 
 	# 2. V1 (`nnp.ko`) -> V2 happy-path + confirm + failure auto-rollback to V1!
@@ -630,7 +630,7 @@ EOF
 		exit 1
 	fi
 	grep -q "ACTIVE_KMOD=nnp.ko" "$sim/tmp/mock_kmod_state"
-	echo "[PASS] deploy_nnp_safe.sh dry-run simulation (cold-boot OEM<->V2 + V1<->V2 + br-lan + auto-rollback)"
+	echo "[PASS] deploy_nnp_safe.sh dry-run simulation (cold-boot legacy<->V2 + V1<->V2 + br-lan + auto-rollback)"
 }
 
 case "$MODE" in

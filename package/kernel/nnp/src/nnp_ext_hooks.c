@@ -346,7 +346,7 @@ static int nnp_ext_validate_and_stage(const u64 *words, u16 slot_count,
 
 		/*
 		 * SPA-prog-only: ALU reg-imm bitfield ops (`0x0288..0x028f`,
-		 * e.g. OEM `d16b_low_132[50]` `0x028c5c1e800c8005ULL`, NOT CBR13).
+		 * e.g. `0x028c5c1e800c8005ULL`, NOT CBR13).
 		 */
 		if (spa_prog_mode && op16 >= 0x0288U && op16 <= 0x028fU) {
 			u8 src = (u8)((w >> 35) & 0x3fU);

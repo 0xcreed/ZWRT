@@ -30,7 +30,7 @@
 #define NNP_PON_DEFAULT_OMCC_USCH_QID  7U          /* High-priority OMCI management QID */
 #define NNP_SDT0_W1_FLAG_NAT66_MODE    (1U << 0)   /* port_flags_qid16[0] = SDT0.word1[16] */
 #define NNP_SDT0_W1_FLAG_SQM_DSCP_EN   (1U << 2)   /* port_flags_qid16[2] = SDT0.word1[18] */
-/* ABI 2.2 Slot-A `SDT 0` `port_flags_qid16` (`word1 >> 16`) bits */
+/* ABI 2.2 `SDT 0` `port_flags_qid16` (`word1 >> 16`) bits */
 #define NNP_SDT0_W1_FLAG_TUN_DPORT_EN   (1U << 3)  /* word1[19] */
 #define NNP_SDT0_W1_FLAG_WAN_DL_PIPE_EN (1U << 4)  /* word1[20] */
 #define NNP_SDT0_W1_FLAG_L4S_ECN_EN     (1U << 5)  /* word1[21] */
@@ -412,7 +412,7 @@ int nnp_drv_woe_update_nh_ba_mask(struct nnp_driver *drv,
 int nnp_drv_fakeip_rss_set(struct nnp_driver *drv,
 			      const struct nnp_fakeip_rss_spec *spec);
 
-/* M13 / Slot-A ABI 2.2 Driver APIs (`SDT 13` FTTR, `SDT 16` TUN_DPORT, `PLCR 4095`, Bridge Iso/Hairpin, FDB LRU) */
+/* ABI 2.2 Driver APIs (`SDT 13` FTTR, `SDT 16` TUN_DPORT, `PLCR 4095`, Bridge Iso/Hairpin, FDB LRU) */
 int nnp_drv_fttr_node_upsert(struct nnp_driver *drv,
 				const struct nnp_fttr_node_spec *spec);
 int nnp_drv_fttr_node_del(struct nnp_driver *drv,

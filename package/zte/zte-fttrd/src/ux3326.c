@@ -53,7 +53,7 @@ double ux3326_raw01uw_to_dbm(uint16_t raw)
 		       ln_m * 0.4342944819032518) - 40.0;
 }
 
-/* Reflected IEEE 802.3 CRC32_LE matching UX3326.ko BobConfigFileCRC32 @ 0x1dc */
+/* Reflected IEEE 802.3 CRC32_LE for UX3326 configuration checksum */
 static uint32_t ux3326_crc32_le(const uint8_t *buf, size_t len)
 {
 	uint32_t crc = 0xffffffffU;
@@ -1005,7 +1005,7 @@ int ux3326_diag(void)
 		snprintf(devpath, sizeof(devpath), "/dev/i2c-%d", b.i2c_bus);
 		b.i2c_fd = open(devpath, O_RDWR | O_CLOEXEC);
 		if (b.i2c_fd >= 0) {
-			/* Valid UX3326 @ 0x60 register space is 0x00..0x37 (UX3326.ko func_read_reg) */
+			/* Valid UX3326 @ 0x60 register space is 0x00..0x37 */
 			for (uint8_t row = 0; row < 0x38U; row += 16U) {
 				printf("  reg 0x%02x..0x%02x:", row,
 				       (row + 15U < 0x38U) ? (row + 15U) : 0x37U);

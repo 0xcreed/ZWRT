@@ -1,35 +1,35 @@
-# NNP（Native NPU Programmable Microcode Offload）架构对比与外挂指令槽开发指南
+# NNP（Native NPU Programmable Microcode Offload）架构说明与外挂指令槽开发指南
 
 **简体中文** | [English](nnp-architecture-and-ext-hooks.en.md) · [外挂指令槽使用总表与申请表](nnp-ext-hooks-slot-ledger.md) · [返回文档目录](../README.md) · [返回项目首页](../../README.md)
 
-> **分支说明**：本文档对应 ZWRT **`nnp`** 测试分支（全自研开源裸机微码栈）。目前 `nnp` 分支处于持续测试与架构完善阶段；日常生产稳定使用请继续以 **`next`** 分支为准。
+> **架构说明**：本文档对应 ZWRT **`nnp`** 分支（全开源内核驱动 `GPL-2.0-only` + 独立自研预编译二进制微码 `nnp-firmware`）。
 
 ---
 
 ## 一、什么是 NNP？
 
-**NNP** 全称为 **Native NPU Programmable Microcode Offload（原生 NPU 可编程微码卸载栈）**，是 ZWRT 为中兴 **ZX279133 / ZX279132** SoC 从零构建的全开源裸机 NPU 微码与内核驱动栈：
+**NNP** 全称为 **Native NPU Programmable Microcode Offload（原生 NPU 可编程微码卸载栈）**，是 ZWRT 为中兴 **ZX279133 / ZX279132** SoC 独立构建的 NPU 硬件加速驱动与微码栈：
 
-- **全开源模块化微码（`nnp.bin`）**：由结构化 IR 模块（`00_ingress_parse` ~ `11_wiretap`）编译生成，携带自描述 Manifest 与 TLV（含 `0x0306` 扩展钩子表），彻底脱离原厂闭源二进制微码 blob。
-- **单体统一内核驱动（`kmod-nnp` / `nnp.ko`）**：统一驱动 `ZX279133` 与 `ZX279132`，直接对接 Linux 标准 `nf_flow_table` / `TC_SETUP_CLSFLOWER`（无闭源 `zte_fe`/`ppe` 耦合），并经 `nnp_ext_api.h` 向 `kmod-zte-nnp-wed`、USB、隧道等二级伴生模块开放标准动态扩展接口。
+- **独立自研预编译微码（`nnp-firmware`：`nnp.bin` / `nnp-eth.bin`）**：携带自描述 Manifest 与 TLV（含 `0x0306` 扩展钩子表），不含任何原厂固件代码，由 GPLv2 内核驱动经标准 `request_firmware()` 接口加载；按 [`LICENSE.nnp-firmware`](../../package/firmware/zte/LICENSE.nnp-firmware)（`LicenseRef-ZWRT-NNP-Firmware`）免费非商业再分发，微码工具链暂不开源。
+- **全开源单体统一内核驱动（`kmod-nnp` / `nnp.ko`，`GPL-2.0-only`）**：统一驱动 `ZX279133` 与 `ZX279132`，直接对接 Linux 标准 `nf_flow_table` / `TC_SETUP_CLSFLOWER`（无闭源 `zte_fe`/`ppe` 耦合），并经 `nnp_ext_api.h` 向 `kmod-zte-nnp-wed`、USB、隧道等二级伴生模块开放标准动态扩展接口。
 
 ---
 
-## 二、NNP vs 原厂 OEM 全方位对比
+## 二、NNP 核心架构能力总览
 
-下表基于 `ZX279133` / `ZX279132` 实硅逆向与真机联调实证数据，对比 **ZWRT NNP** 与 **原厂 OEM（`zte_fe` / `ppe` / `np.ko` + 闭源微码）** 在关键维度的差异：
+下表基于 `ZX279133` / `ZX279132` 实机联调实测数据，列出 **ZWRT NNP** 在各关键维度的架构设计与能力：
 
-| 对比维度 | 原厂 OEM（闭源微码 + `zte_fe`/`ppe`） | ZWRT **NNP**（自研开源裸机微码栈） | 工程收益 |
-| :--- | :--- | :--- | :--- |
-| **微码形态与源码** | 闭源二进制，且不同无线平台分裂为 `mcode_intel` / `mcode_mtk` 等多套不兼容微码 | 12 个开源业务 IR 模块统一编译为 `nnp.bin` / `nnp-eth.bin`，自携带 Manifest | 零黑盒、可审计、跨机型单一真源 |
-| **驱动与平台统一** | `ZX279133` 与 `ZX279132` 驱动与寄存器硬编码分裂，严重耦合老旧内核补丁 | 单体 `nnp.ko` 统一支撑 `ZX279133` & `ZX279132`，按 Manifest 自动适配硬件差异 | 维护成本骤降，核心驱动与二级模块完全解耦 |
-| **三层流表与共享 DDR 池** | `FAST_IKEY (0x2c)` 仅 **4,096** 槽；原厂 `SE-DDR Type 2` 在实硅上存在查表超时 | **`L1 NPU (0-pkt 直通) → L2 SW → L3 CPU`**（`direct-FT v5`，512 MiB 底线）；`SDT 2/3/9/10` 共享 4-Way SE-DDR 池（512M **229,376 桶 / 56 chunks**，1G **253,952 桶 / 62 chunks**）+ ZCAM Victim（`133` `2,432` / `132` `1,408`）+ `133` 1:1 `HW_AGE` | 大并发按需扩容、精准老化零泄漏，内置 `Soft-Park`（12k/6k cps）抗建流风暴 |
-| **IPv6 与双栈 PPPoE** | `mcode_intel` 缺对称双栈 PPPoE，`mcode_mtk` 缺 `4in6` 及 13 张表项 | 原生支持 **IPv6 Exact40（`SDT 3`）+ NAPT66（`SDT 9`）+ XLATE46（`SDT 10`）+ VLAN/QinQ + PPPoE（`SDT 5`）+ L2 FDB（`SDT 1=1024`）+ FTTR `UNI 56 (0x0702)`（`SDT 13`）** | 运营商双栈 PPPoE / DS-Lite / FTTR 一套固件全通 |
-| **Wi-Fi 6/7 WOE 卸载** | 依赖 `0x533` 指令（`ZX279132` 不兼容）与硬编码微码槽，易触发卡死/不可热卸载 | **0-ERAM MLO `ext32` + 动态 `SDT 17/18`（4,096 槽）+ `SPA_PROG` 双向 0-CPU 卸载**（覆盖 20 款 `mt76` 机型）+ L2 SW / CPU 控制面兜底 | `G7615AV5` 实测双向 ~884 Mbps（UL ~97.8% / DL 99.96% 0-CPU，`EQ2/EQ3` 100% 守恒） |
-| **表项组织复杂度** | **71 张**历史遗留表项高度耦合，边界不透明 | 精简重构为 **20 张职责清晰的逻辑 SDT**（`SDT 0..18, 26` + DDR 4-way） | 查找确定性高，单包流水线预算可静态验证 |
-| **QoS / SQM 硬件限速** | 与原厂 `FFE` / 多层私有表绑定，难与 OpenWrt 流表/SQM 协同 | `SDT 11`（DSCP 映射）+ `SDT 26`（**4,096 组** `SE_PLCR` 硬件限速器），按端口特性位门控 | 关闭时零额外开销，开启时支持精细每终端/队列硬件限速 |
-| **扩展指令槽能力** | 无标准动态槽池，修改或追加逻辑需冒险覆写固定地址，缺乏校验器与清理闭环 | 开放 **`PC [4096..8176)` 4,080 槽**动态池（3 锚点 Hook + 4 `SPA_PROG`），内建硬件指令校验器 | 支持外挂驱动运行时热挂载、热替换与零残留卸载 |
-| **验证与热卸载能力** | 缺乏独立仿真与热卸载归零保证，`rmmod` 易引发微线程飞跑或硬件锁死 | 支持 Z3/仿真器离线验证 + 卸载先还原 Hook → `ME_NOT_IDLE` 排空 → **100% 刷 `IDLE`** | 故障可定位、模块可反复加载卸载而不拖垮整机 |
+| 维度 | ZWRT **NNP**（全开源驱动 + 独立预编译微码） | 工程设计目标 |
+| :--- | :--- | :--- |
+| **微码形态与许可** | 独立自研预编译统一 `nnp.bin` / `nnp-eth.bin`（`LicenseRef-ZWRT-NNP-Firmware`），自携带 Manifest 与 TLV | 跨机型单一运行时微码基线，独立可再分发许可隔离 |
+| **驱动与平台统一** | 单体 `nnp.ko` 统一支撑 `ZX279133` & `ZX279132`，按 Manifest 自动适配硬件差异 | 低维护成本，核心驱动与二级伴生模块完全解耦 |
+| **三层流表与共享 DDR 池** | **`L1 NPU (0-pkt 直通) → L2 SW → L3 CPU`**（`direct-FT v5`，512 MiB 底线）；`SDT 2/3/9/10` 共享 4-Way SE-DDR 池（512M **229,376 桶 / 56 chunks**，1G **253,952 桶 / 62 chunks**）+ ZCAM Victim（`133` `2,432` / `132` `1,408`）+ `133` 1:1 `HW_AGE` | 大并发按需扩容、精准老化零泄漏，内置 `Soft-Park`（12k/6k cps）抗建流风暴 |
+| **IPv6 与双栈 PPPoE** | 原生支持 **IPv6 Exact40（`SDT 3`）+ NAPT66（`SDT 9`）+ XLATE46（`SDT 10`）+ VLAN/QinQ + PPPoE（`SDT 5`）+ L2 FDB（`SDT 1=1024`）+ FTTR `UNI 56 (0x0702)`（`SDT 13`）** | 运营商双栈 PPPoE / DS-Lite / FTTR 一套固件全通 |
+| **Wi-Fi 6/7 WOE 卸载** | **0-ERAM MLO `ext32` + 动态 `SDT 17/18`（4,096 槽）+ `SPA_PROG` 双向 0-CPU 卸载**（覆盖 20 款 `mt76` 机型）+ L2 SW / CPU 控制面兜底 | `G7615AV5` 实测双向 ~884 Mbps（UL ~97.8% / DL 99.96% 0-CPU，`EQ2/EQ3` 100% 守恒） |
+| **表项组织架构** | 精简为 **20 张职责清晰的逻辑 SDT**（`SDT 0..18, 26` + DDR 4-way） | 查找确定性高，单包流水线预算可静态验证 |
+| **QoS / SQM 硬件限速** | `SDT 11`（DSCP 映射）+ `SDT 26`（**4,096 组** `SE_PLCR` 硬件限速器），按端口特性位门控 | 关闭时零额外开销，开启时支持精细每终端/队列硬件限速 |
+| **扩展指令槽能力** | 开放 **`PC [4096..8176)` 4,080 槽**动态池（3 锚点 Hook + 4 `SPA_PROG`），内建硬件指令校验器 | 支持外挂驱动运行时热挂载、热替换与零残留卸载 |
+| **验证与热卸载能力** | 支持离线仿真验证 + 卸载先还原 Hook → `ME_NOT_IDLE` 排空 → **100% 刷 `IDLE`** | 故障可定位、模块可反复加载卸载而不影响整机稳定性 |
 
 ---
 

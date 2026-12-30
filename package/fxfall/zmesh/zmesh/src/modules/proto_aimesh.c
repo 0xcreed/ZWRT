@@ -47,7 +47,7 @@
 #define AIMESH_PROBE_PERIOD_MS 10000ULL
 #define AIMESH_CONN_TIMEOUT_MS 15000ULL
 
-/* Exact cfg_mnt outer TLV types verified from libcfgmnt.so disassembly (FG-ZIR-12) */
+/* cfg_mnt outer TLV wire types (FG-ZIR-12) */
 #define CM_TLV_REQ_KU             0x01U
 #define CM_TLV_RES_KU             0x02U
 #define CM_TLV_REQ_NC             0x03U

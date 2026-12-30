@@ -2,7 +2,7 @@
 
 [简体中文](build-guide.md) | **English** · [Back to Project Root](../../README.en.md) · [Documentation](../README.en.md)
 
-ZWRT follows the standard ImmortalWrt build layout with **zero custom wrapper scripts and zero non-standard `*.defconfig` files**. All supported board profiles build directly via `make menuconfig` or a minimal 3-line `.config` (note that the `nnp` branch remains in testing status; clone `next` for daily production use).
+ZWRT follows the standard ImmortalWrt build layout with **zero custom wrapper scripts and zero non-standard `*.defconfig` files**. All supported board profiles build directly via `make menuconfig` or a minimal 3-line `.config`.
 
 ---
 
@@ -27,7 +27,7 @@ sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bis
 ## 2. Clone Repository & Install Feeds
 
 ```bash
-# Clone the active NNP testing branch (use -b next for the stable mainline)
+# Clone the ZWRT repository (nnp branch)
 git clone -b nnp https://github.com/fxfall/ZWRT.git
 cd ZWRT
 
@@ -94,7 +94,15 @@ make -j$(nproc)
 
 ## 4. Board-Specific Build Notes
 
-1. **`ZTE ZXSLC SR7420` External Packaging Blobs**:
+1. **`ZTE ZXSLC SR1010 / SR1010 Max` External Packaging Blobs**:
+   - The repository does not bundle `sr1010-uboot.bin` or `sr1010-header.bin`. When neither environment variable is set, the build gracefully degrades to producing `initramfs.itb` only.
+   - To emit a flashable `squashfs-sysupgrade.bin`, extract both files from your own device backup per [`../flashing/ttl-flash-sr1010.md`](../flashing/ttl-flash-sr1010.md) and pass:
+     ```bash
+     SR1010_UBOOT_BIN=/path/to/sr1010-uboot.bin \
+     SR1010_HEADER_BIN=/path/to/sr1010-header.bin \
+     make -j$(nproc)
+     ```
+2. **`ZTE ZXSLC SR7420` External Packaging Blobs**:
    - The repository does not bundle `sr7420-uboot.bin` (patched8) or `sr7420-header.bin`. When neither environment variable is set, the build automatically skips emitting `squashfs-sysupgrade.bin` so multi-profile/CI builds succeed cleanly.
    - To emit a flashable `squashfs-sysupgrade.bin`, verify the SHA256 hashes documented in [`../flashing/sr7420.md`](../flashing/sr7420.md) / [`../flashing/ttl-flash-sr7420.md`](../flashing/ttl-flash-sr7420.md) and pass:
      ```bash
@@ -102,7 +110,7 @@ make -j$(nproc)
      SR7420_HEADER_BIN=/path/to/sr7420-header.bin \
      make -j$(nproc)
      ```
-2. **`Skyworth SK-D849N CU` Optional MT7916 Wi-Fi 6 Stack**:
+3. **`Skyworth SK-D849N CU` Optional MT7916 Wi-Fi 6 Stack**:
    - PCIe RC, `32 MiB woe_ddr_reserved`, and the read-only `"wlan"` calibration partition are already wired in DTS. To bundle the `mt76` Wi-Fi 6 stack, append to `.config` and run `make defconfig`:
      ```text
      CONFIG_PACKAGE_kmod-mt7915e=y

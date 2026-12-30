@@ -578,7 +578,7 @@ struct nnp_kmod_priv {
 	struct nnp_probe_cap probe_cap;
 	char active_fw_path[96];
 
-	/* M11/M13/NAT46 Multi-Track Baseline vs Math-Compressed vs Slot-A vs XLATE Telemetry */
+	/* NNP Extended Fastpath & NAT46/NAT64 Telemetry */
 	bool active_profile_is_mc;
 	bool active_profile_is_nnp;
 	bool active_profile_is_xlate;

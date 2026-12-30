@@ -101,9 +101,7 @@ All 7 protocol modules support both **compile-time static pruning** and **runtim
 ```text
 .
 ├── docs/
-│   ├── ZMESH-EXT-V1-SPEC.md                 # ZMesh-Ext v1 open extension specification (OUI 02:5A:4D)
-│   ├── ZERO-INJECT-PROTOCOLS-DEDUCTION.md   # Zero-injection protocol deduction & verification ledger
-│   └── CROSS-PLATFORM-ROAMING-DEDUCTION.md  # Cross-platform 11k/11v/11r roaming deduction & validation
+│   └── ZMESH-EXT-V1-SPEC.md                 # ZMesh-Ext v1 open extension specification (OUI 02:5A:4D)
 ├── zmesh/                                   # Core controller, roaming engine & translator package
 │   ├── Makefile                             # OpenWrt package & 7-module Kconfig definitions
 │   ├── Makefile.standalone                  # Standalone POSIX C11 build & full ASan/UBSan test matrix

@@ -196,9 +196,9 @@ static int w132_build_pass1(struct w132_emit *e, bool is_zx279132,
 	w132_put(e, 0x0700c00018580523ULL); /* LD r3 <- [0x1858] (ingress hw_port/band) */
 	w132_put(e, W132_COPY(17U, 26U, 32U, 0U, 6U, true)); /* r17[31:26] = vport6 (16..18), clr=1 */
 	if (is_zx279132)
-		w132_put(e, 0x028c5c1e800c8005ULL); /* OEM d16b_132[50]: r17[19:14] = free_ring band from r3[31:26] */
+		w132_put(e, 0x028c5c1e800c8005ULL); /* r17[19:14] = free_ring band from r3[31:26] */
 	else
-		w132_put(e, 0x05045a1e00000521ULL); /* OEM d16b_133[50]: copy r17[14:13] <- r3[25:24] (ring2band) */
+		w132_put(e, 0x05045a1e00000521ULL); /* copy r17[14:13] <- r3[25:24] (ring2band) */
 
 	/* Block 4: V2 ERAM SDT 18 lookup (`wcid = r19`) -> r32..r35 (8x16b TID BA) */
 	w132_put(e, 0x0540009800000523ULL); /* key_load_540(r19) */
@@ -230,7 +230,7 @@ static int w132_build_pass1(struct w132_emit *e, bool is_zx279132,
 	w132_put(e, W132_COPY(19U, 8U, 4U, 0U, 2U, false));   /* r19[9:8]=0x1942[1:0] */
 	w132_put(e, W132_COPY(20U, 22U, 9U, 8U, 2U, true));   /* r20[23:22]=0x1952[9:8] */
 	w132_put(e, W132_COPY(20U, 11U, 12U, 16U, 4U, false)); /* r20[14:11]=tid4 */
-	w132_put(e, W132_COPY(20U, 0U, 11U, 0U, 11U, false)); /* OEM d16b_low_132[59]: r20[10:0]=wcid11 */
+	w132_put(e, W132_COPY(20U, 0U, 11U, 0U, 11U, false)); /* r20[10:0] = wcid11 */
 	w132_put(e, W132_MOVI(21U, 0U, 16U, 0U, true));       /* r21 = 0 (132 no TCF) */
 	w132_put(e, W132_MOVI(22U, 0U, 16U, 0U, true));       /* r22 = 0 (ul_plcr=0) */
 	w132_put(e, 0x0015c0000001001fULL);                   /* CLR r23 = 0 */
@@ -243,7 +243,7 @@ static int w132_build_pass1(struct w132_emit *e, bool is_zx279132,
 	w132_put(e, 0ULL);                  /* >=1-NOP */
 	w132_put(e, 0x0100e4004000052dULL); /* r3[31:18] = 0x20 (32B reorder hdr) */
 	if (!is_zx279132)
-		w132_put(e, 0x0500c09a8000052dULL); /* OEM d16b_133[73]: r3[13:0] <- r19[23:10] (pkt_len) */
+		w132_put(e, 0x0500c09a8000052dULL); /* r3[13:0] <- r19[23:10] (pkt_len) */
 	w132_put(e, 0ULL);                  /* >=1-NOP */
 	w132_put(e, 0x040000180000041bULL); /* ST_META4 +0x20 <- r3 */
 	w132_put(e, 0x0701000018100523ULL); /* LD r4 <- [0x1810] (meta+0x08) */
@@ -264,7 +264,7 @@ static int w132_build_pass1(struct w132_emit *e, bool is_zx279132,
 		w132_put(e, 0x040000f00000051bULL); /* ST_META4 +0x28 <- r30 */
 	w132_put(e, 0x0018000000000000ULL); /* COMMIT_EOP -> NPPT Reorder */
 
-	/* Block 6: Path A 0x62 IDM Q11 Punt Stubs & Body (d16b_ext_132 + d16b_punt_stub) */
+	/* Block 6: Path A 0x62 IDM Q11 Punt Stubs & Body */
 	w132_mark(e, LBL_PUNT_17);
 	w132_put(e, W132_MOVI(17U, 24U, 7U, 0x17U, true));
 	w132_emit_jmp(e, LBL_PUNT_BODY);

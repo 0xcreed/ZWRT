@@ -2561,7 +2561,7 @@ static bool drv_sim_s2_v6_napt66(const struct nnp_driver *drv,
 }
 
 /* ============================================================================
- * M13 / Slot-A ABI 2.2 Control-Plane & Fastpath Parity APIs
+ * ABI 2.2 Control-Plane & Fastpath APIs
  * ========================================================================== */
 static int drv_update_port_w1_w2(struct nnp_driver *drv, uint8_t hw_port,
 				 uint16_t clr_flags16, uint16_t set_flags16,

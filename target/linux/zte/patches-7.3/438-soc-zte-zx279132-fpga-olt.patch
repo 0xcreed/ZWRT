@@ -1,5 +1,5 @@
 From: ZWRT Maintainers <maintainers@zwrt.local>
-Subject: [PATCH] soc: zte: add ZX279132 FTTR SRAM FPGA loader and OEM FPP15 OLT driver
+Subject: [PATCH] soc: zte: add ZX279132 FTTR SRAM FPGA loader and FPP15 OLT driver
 
 Add a dedicated driver for ZX279132 FTTR master gateways (G7615 V1, G7615A,
 HX5-FM1Pro, G100), completely decoupled from ZX279201:
@@ -8,7 +8,7 @@ HX5-FM1Pro, G100), completely decoupled from ZX279201:
   (DIN p1-7, CCLK p1-9; p1-8 green:net LED untouched) with active-low PROG_B
   (10 ms low + 100 ms SRAM clear wait), 4-register SSP0 readiness verification
   (0x0000 x2, 0x0005, 0x4035, 0x4400) and fail-closed optical TX inhibit.
-- Expose the OEM 16-byte /dev/peripheral ABI (0x35 7-byte read, 0x36 7-byte
+- Expose the 16-byte /dev/peripheral ABI (0x35 7-byte read, 0x36 7-byte
   write with trailing latch clock byte, and 0x37 laser dead-man lease timer)
   plus sysfs telemetry (olt_type, fpga_state, fpga_vendor, fpga_version,
   fpga_uid, integer XADC fpga_temp_mc, and fpga_reload).
@@ -33,7 +33,7 @@ HX5-FM1Pro, G100), completely decoupled from ZX279201:
 +  implement their downstream GPON mini-OLT MAC inside an external SRAM FPGA
 +  (Xilinx 7-Series or Pango PG2L100H). Bitstream loading runs MSB-first over
 +  SSP1 Slave Serial (DIN p1-7, CCLK p1-9) controlled by PROG_B (gpio3.15) and
-+  optional FPGA_RST_N (gpio4.2), while runtime register control uses the OEM
++  optional FPGA_RST_N (gpio4.2), while runtime register control uses the
 +  15-bit word-addressed 7-byte SPI frame protocol over SSP0 CS0.
 +
 +properties:
@@ -97,11 +97,11 @@ HX5-FM1Pro, G100), completely decoupled from ZX279201:
  	  bootloader reports a selected slot with a non-empty rootfs.
 +
 +config ZTE_ZX279132_FPGA_OLT
-+	tristate "ZTE ZX279132 FTTR SRAM FPGA loader and OEM FPP15 OLT interface"
++	tristate "ZTE ZX279132 FTTR SRAM FPGA loader and FPP15 OLT interface"
 +	depends on ARM64 && OF && SPI && GPIOLIB
 +	help
 +	  Load the downstream FTTR GPON mini-OLT SRAM FPGA bitstream (Xilinx
-+	  7-Series or Pango PG2L100H) over SSP1 Slave Serial and expose the OEM
++	  7-Series or Pango PG2L100H) over SSP1 Slave Serial and expose the
 +	  15-bit FPP SPI register protocol and laser dead-man lease watchdog on
 +	  /dev/peripheral over SSP0 for ZTE ZX279132 FTTR master gateways.
 --- a/drivers/soc/zte/Makefile
@@ -116,13 +116,13 @@ HX5-FM1Pro, G100), completely decoupled from ZX279201:
 @@ -0,0 +1,1020 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
-+ * ZTE ZX279132 Downstream FTTR SRAM FPGA Loader & OEM 15-bit FPP SPI Interface
++ * ZTE ZX279132 Downstream FTTR SRAM FPGA Loader & 15-bit FPP SPI Interface
 + *
 + * ZX279132 FTTR master gateways (G7615 V1, G7615A, HX5-FM1Pro, G100) do NOT
 + * have a ZX279201 companion ASIC. Instead they use an external SRAM FPGA
 + * (Xilinx 7-Series or Pango PG2L100H) paired with a UX3326 BoB transceiver:
 + *
-+ *  1. Bitstream configuration (replaces OEM fpga_download.ko):
++ *  1. Bitstream configuration over SSP1 Slave Serial:
 + *     - SSP1 TX-only Slave Serial stream on DIN=p1-7, CCLK=p1-9 (leaving p1-8
 + *       untouched for the front-panel green:net LED).
 + *     - Active-low PROG_B (gpio3.15) asserted >= 10 ms, released high, then
@@ -133,7 +133,7 @@ HX5-FM1Pro, G100), completely decoupled from ZX279201:
 + *       0x4400 dtx_tx_cfg pondis_soft=1, txen=0). Never touches GPIO 28
 + *       (p2-3 upstream XGPON PON_BEN).
 + *
-+ *  2. Control plane /dev/peripheral (replaces OEM peripheral.ko + bspdriver.ko):
++ *  2. Control plane /dev/peripheral character device over SSP0:
 + *     - Binary-compatible 16-byte struct zx132_fpga_kreq:
 + *       * ioctl 0x35 (READ):  7-byte full-duplex transfer {hi7, lo8, 0x00,
 + *         rx_be32[0..3]} -> CPU-endian u32 stored at offset 12.
@@ -179,7 +179,7 @@ HX5-FM1Pro, G100), completely decoupled from ZX279201:
 +#define ZX132_FPGA_MAX_FW_SIZE		(8U * 1024U * 1024U)
 +#define ZX132_FPGA_MAX_LEASE_MS		60000U
 +
-+/* Verified OEM 15-bit FPP word addresses (xpondrvARM32.bin g_fpp_reg_info) */
++/* 15-bit FPP word addresses for downstream FTTR OLT FPGA registers */
 +#define ZX132_REG_VERSION_DATA		0x0000U
 +#define ZX132_REG_INIT_STA		0x0005U
 +#define ZX132_INIT_STA_READY_MASK	0x0015U
@@ -324,7 +324,7 @@ HX5-FM1Pro, G100), completely decoupled from ZX279201:
 +	priv->tx_buf[0] = (u8)(0x80U | ((w15 >> 8) & 0x7fU));
 +	priv->tx_buf[1] = (u8)(w15 & 0xffU);
 +	put_unaligned_be32(val, &priv->tx_buf[2]);
-+	priv->tx_buf[6] = 0x00U; /* Mandatory OEM 7th trailing latch byte */
++	priv->tx_buf[6] = 0x00U; /* Mandatory 7th trailing SPI latch byte */
 +
 +	return spi_sync_transfer(priv->spi, &xfer, 1);
 +}
@@ -1131,6 +1131,6 @@ HX5-FM1Pro, G100), completely decoupled from ZX279201:
 +}
 +module_exit(zx132_fpga_module_exit);
 +
-+MODULE_DESCRIPTION("ZTE ZX279132 FTTR SRAM FPGA loader and OEM FPP15 OLT driver");
++MODULE_DESCRIPTION("ZTE ZX279132 FTTR SRAM FPGA loader and FPP15 OLT driver");
 +MODULE_LICENSE("GPL");
 +MODULE_AUTHOR("ZWRT Maintainers");

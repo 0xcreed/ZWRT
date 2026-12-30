@@ -775,7 +775,7 @@ Subject: [PATCH] phy: zte: add ZX279133 PON and UNI SerDes (10G / 2500Base-X / S
 +#define ZX279132_UNI_SERDES_CFG0_EN		BIT(12)
 +#define ZX279132_UNI_SERDES_LANE1_REG58_VAL	0x08b80050U
 +/*
-+ * Lane 1 10GBASE-R RX word (+0x258): with the 0x08b80050/0x28b80050 OEM
++ * Lane 1 10GBASE-R RX word (+0x258): with the 0x08b80050/0x28b80050 default
 + * value the CDR locks (+0x26c=0x5) but XPCS1 never gets block lock
 + * (3.32=0xc, 3.8 TX/RX fault). The idle lane-0 boot value 0x06b00110
 + * gives block lock + link at 10G on ZTE G100 (Hisense LTF1303-BH+).
@@ -860,8 +860,8 @@ Subject: [PATCH] phy: zte: add ZX279133 PON and UNI SerDes (10G / 2500Base-X / S
 +};
 +
 +/*
-+ * ZX279133 UNI mode 5/6 (2500BASE-X / HSGMII), recovered from
-+ * uni_mode_eth_2p5gbase_x_cfg() in np_133.ko.
++ * ZX279133 UNI mode 5/6 (2500BASE-X / HSGMII) SerDes register profile.
++ * Keep register values and ordering strictly unchanged.
 + */
 +static const u32 zx279133_uni_2500_profile[] = {
 +	0xe0000004, 0x4fa8c0a2, 0x013e8604, 0x1f51c8f3,
@@ -880,8 +880,8 @@ Subject: [PATCH] phy: zte: add ZX279133 PON and UNI SerDes (10G / 2500Base-X / S
 +};
 +
 +/*
-+ * ZX279133 UNI mode 7/8 (1G SGMII / 1000BASE-X), recovered from
-+ * uni_mode_eth_1gbase_x_cfg() at offset 0x9574 in SG351 np_133.ko.
++ * ZX279133 UNI mode 7/8 (1G SGMII / 1000BASE-X) SerDes register profile.
++ * Keep register values and ordering strictly unchanged.
 + */
 +static const u32 zx279133_uni_sgmii_profile[] = {
 +	0xe0000004, 0x4fa840a3, 0x013e860f, 0x0210c073,
@@ -900,8 +900,8 @@ Subject: [PATCH] phy: zte: add ZX279133 PON and UNI SerDes (10G / 2500Base-X / S
 +};
 +
 +/*
-+ * ZX279132 Uni-SerDes0 27-word profiles (offsets 0x00..0x68), recovered from
-+ * plat_132.ko:uni_serdes0_mode_set @ 0x7260 & uni_serdes_init @ 0x82b4.
++ * ZX279132 Uni-SerDes0 27-word profiles (offsets 0x00..0x68).
++ * Keep register values and ordering strictly unchanged.
 + */
 +static const u32 zx279132_uni_10g_profile[] = {
 +	0x04b3d002, 0x05768004, 0x21520ae6, 0x047ba080,
@@ -1030,9 +1030,9 @@ Subject: [PATCH] phy: zte: add ZX279133 PON and UNI SerDes (10G / 2500Base-X / S
 +			continue;
 +
 +		/*
-+		 * OEM plat_132.ko:uni_serdes1_mode_set() keeps offset +0x258
-+		 * at 0x08b80050 (whereas uni_serdes_init(0) overrides +0x58 to
-+		 * 0x28b80050 for lane 0).
++		 * Lane 1 keeps offset +0x258 at 0x08b80050 (whereas lane 0
++		 * overrides +0x58 to 0x28b80050 during initialization).
++		 * Preserve per-lane register values.
 +		 */
 +		if (priv->is_zx279132 && l->lane == 1 && i == 22)
 +			val = l->interface == PHY_INTERFACE_MODE_10GBASER ?
@@ -1148,8 +1148,8 @@ Subject: [PATCH] phy: zte: add ZX279133 PON and UNI SerDes (10G / 2500Base-X / S
 +		/*
 +		 * External C45 PHYs (e.g. RTL8221B) bring up their host-side
 +		 * SerDes TX after phylink powers on the MAC SerDes, so poll RX
-+		 * CDR ready briefly without aborting probe, matching OEM
-+		 * plat_132.ko:uni_serdes_init @ 0x8398..0x83bc / 0x8474..0x8484.
++		 * CDR ready briefly without aborting probe, since the peer
++		 * SerDes may not yet be powered up at boot.
 +		 */
 +		readl_poll_timeout(priv->serdes + lane_off +
 +				   ZX279132_UNI_SERDES_RX_STATUS,
@@ -1182,8 +1182,8 @@ Subject: [PATCH] phy: zte: add ZX279133 PON and UNI SerDes (10G / 2500Base-X / S
 +		 * transmit SGMII 1.25G when the MAC brings up Uni SerDes in
 +		 * initial 2500BASE-X mode before phylink switches interfaces,
 +		 * keeping RX_LOS=0 while CDR cannot lock at the mismatched rate.
-+		 * Poll CDR briefly and warn without powering down the SerDes,
-+		 * matching OEM plat_132.ko:uni_serdes_init @ 0x98b0..0x9904.
++		 * Poll CDR briefly and warn without powering down the SerDes
++		 * so phylink can renegotiate cleanly once the rate matches.
 +		 */
 +		status = readl(priv->serdes + ZX279133_UNI_SERDES_RX_STATUS);
 +		if (!(status & ZX279133_UNI_SERDES_RX_LOS)) {

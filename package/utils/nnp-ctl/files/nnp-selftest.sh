@@ -27,7 +27,7 @@ resolve_nppt_pdev() {
 	return 1
 }
 
-rollback_oem_now() {
+rollback_legacy_now() {
 	rmmod nnp 2>/dev/null || true
 	NPPT_PDEV="$(resolve_nppt_pdev || true)"
 	if [ -n "$NPPT_PDEV" ] && [ -d "/sys/bus/platform/drivers/zx279133-eth" ] && \
@@ -77,8 +77,8 @@ arm_watchdog() {
 	(
 		sleep "$WATCHDOG_SEC"
 		if [ ! -f "$ALIVE_FLAG" ]; then
-			logger -t nnp-watchdog "Dead-Man's Switch expired (${WATCHDOG_SEC}s), rolling back to OEM zx279133-eth" 2>/dev/null || true
-			rollback_oem_now
+			logger -t nnp-watchdog "Dead-Man's Switch expired (${WATCHDOG_SEC}s), rolling back to legacy zx279133-eth" 2>/dev/null || true
+			rollback_legacy_now
 		fi
 	) >/dev/null 2>&1 &
 	printf '%s\n' "$!" >"$WD_PID_FILE"
@@ -96,7 +96,7 @@ confirm_alive() {
 
 case "${1:-}" in
 --rollback-now)
-	rollback_oem_now
+	rollback_legacy_now
 	exit 0
 	;;
 --dry-run)

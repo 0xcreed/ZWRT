@@ -87,7 +87,7 @@ struct zte_pon_info {
 struct zte_pon_config {
 	__u32 flags;            /* bitmask of enum zte_pon_cfg_flags */
 	__u8  pon_mode;
-	__u8  omci_tx_mode;     /* 5=dual_auto (default), 0=idm48, 3=lp_oem */
+	__u8  omci_tx_mode;     /* 5=dual_auto (default), 0=idm48, 3=pon_lp */
 	__u8  omci_ik_mode;     /* 1=after_next_tx (default) */
 	__u8  reserved;
 	char  sn[20];           /* 12-char ASCII+Hex or 16-char Hex */

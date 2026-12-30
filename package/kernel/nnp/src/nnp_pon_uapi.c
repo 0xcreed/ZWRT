@@ -171,7 +171,7 @@ static int nnp_pon_tx_omci_pdu_locked(struct nnp_pon_ctx *pon,
 		if (!err)
 			WRITE_ONCE(pon->active_tx_path, 1U);
 	} else {
-		/* `dual_auto (5)`: probe IDM Queue 0 first, then PON_LP (OEM->flag) */
+		/* `dual_auto (5)`: probe IDM Queue 0 first, then PON_LP direct path */
 		u32 ugem_before = 0U, ugem_after = 0U;
 		int i;
 

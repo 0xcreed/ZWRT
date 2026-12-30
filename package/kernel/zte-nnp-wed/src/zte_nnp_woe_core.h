@@ -157,7 +157,7 @@ struct zte_nnp_woe_band_ctx {
 	u32 tx_bad_didx;
 	u32 tx_space_wait;
 	/*
-	 * ZX132 CPU_DMAD multi-in-flight ring (OEM g7615 np.ko lockstep):
+	 * ZX132 CPU_DMAD multi-in-flight ring (lockstep submission protocol):
 	 * SW fills slots `[cpu_txd_done .. cpu_dmad_prod)`; `cpu_dmad_prod` is
 	 * the ready WR that is published to CPU_DMAD_WR only while HW RD == WR.
 	 * `cpu_txd_done` counts bounce-TXWI slots retired by WFDMA DIDX, so a

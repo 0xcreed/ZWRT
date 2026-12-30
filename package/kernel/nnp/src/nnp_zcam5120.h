@@ -314,7 +314,7 @@ struct nnp_l2_fdb_spec {
 	bool     static_pin;
 	uint16_t egress_tci;
 	uint32_t stat_slot;
-	/* ABI 2.2 Slot-A bridge client isolation & single-target mc2uc */
+	/* ABI 2.2 bridge client isolation & single-target mc2uc */
 	bool     dst_isolated;
 	uint8_t  iso_group4;     /* 0..15 */
 	bool     is_mc2uc;
@@ -384,7 +384,7 @@ struct nnp_fakeip_rss_spec {
 	uint32_t punt_tag32;     /* 0 -> (0x46414b00 | rss_bucket6) (FG-LS-16) */
 };
 
-/* ABI 2.2 Slot-A `SDT 13` FTTR Sub-ONU Node (`UNI 56`) Spec */
+/* ABI 2.2 `SDT 13` FTTR Sub-ONU Node (`UNI 56`) Spec */
 struct nnp_fttr_node_spec {
 	uint8_t  node_mac[6];
 	uint16_t vid12;          /* 0..4094 */
@@ -556,7 +556,7 @@ bool nnp_fakeip_match_and_bucket6(uint32_t src_ip, uint32_t dst_ip,
 				     uint16_t sport, uint16_t dport,
 				     uint8_t *out_bucket6);
 
-/* ABI 2.2 Slot-A `SDT 13` FTTR Sub-ONU & `SDT 16` `2048x16B` TUN_DPORT Compilers */
+/* ABI 2.2 `SDT 13` FTTR Sub-ONU & `SDT 16` `2048x16B` TUN_DPORT Compilers */
 int nnp_compile_sdt13_fttr_node(
 	const struct nnp_fttr_node_spec *spec,
 	uint8_t out_key_rw8[8],

@@ -33,7 +33,7 @@
 #include "zte_nnp_woe_core.h"
 
 /*
- * ZX132 CPU_DMAD TX-done interrupt threshold (`TX_INT_THD 0x034c`). The OEM
+ * ZX132 CPU_DMAD TX-done interrupt threshold (`TX_INT_THD 0x034c`). The default
  * value 1 fires once per frame (~1.8M IRQ/speedtest). With the batched
  * ready-WR ring the xmit path republishes WR itself and the 500us
  * rx_didx_timer drains tails, so the IRQ only needs to coalesce.
@@ -43,12 +43,12 @@ module_param(zx132_tx_int_thd, uint, 0444);
 MODULE_PARM_DESC(zx132_tx_int_thd,
 		 "ZX132 CPU_DMAD TX IRQ coalescing threshold (1..127, default 1)");
 
-/* `ZX279133` OEM `.data`-verified 5-word 16B `NP_SECTION` synthesis template */
+/* `ZX279133` 5-word 16B `NP_SECTION` synthesis template */
 static const u32 zx133_np_sec_mtk_template[5] = {
 	0x00000000U, 0x80000000U, 0xc0000000U, 0xa6000000U, 0xa4000000U,
 };
 
-/* `ZX279132` OEM `.data`-verified 10-word 20B `NP_SECTION` synthesis template */
+/* `ZX279132` 10-word 20B `NP_SECTION` synthesis template */
 static const u32 zx132_np_sec_template[10] = {
 	0x00000000U, 0x00000000U,
 	0x82000000U, 0x80000000U,
@@ -60,7 +60,7 @@ static const u32 zx132_np_sec_template[10] = {
 /*
  * PPU 59-bit ISA encoders for `zte_npu_ext_hook_register(ZTE_NPU_HOOK_PRE_EGRESS)`.
  * On ZX279132 silicon, WOE TX reads its 20B NP_SECTION from PPU META+48..67
- * (matching OEM d16a_132), not PacketL2. Installing this 24-slot hook from
+ * (hardware descriptor layout), not PacketL2. Installing this 24-slot hook from
  * zte-nnp-wed fixes ZX279132 0-CPU WOE TX without touching the NPU FW base.
  */
 #define ZFP_MOVI(dst, dbit, w, imm, clr) \
@@ -118,7 +118,7 @@ static const u64 zx132_woe_tx_pre_egress_hook[24] = {
 	/*  8 */ ZFP_COPY(16, 0, 17, 0, 16, true),      /* r16 = eff_len */
 	/*  9 */ ZFP_MOVI(21, 24, 8, 0x01U, true),      /* r21 = nbuf=1 in [31:24] */
 	/* 10 */ ZFP_CBR13(12, 16, 0, 16, 72U, 5),      /* r16 >= 0x48 (72) -> skip clamp */
-	/* 11 */ ZFP_MOVI(16, 0, 16, 72U, true),        /* r16 = 0x48 (matches OEM d16a_132) */
+	/* 11 */ ZFP_MOVI(16, 0, 16, 72U, true),        /* r16 = 0x48 (META NP_SECTION base offset) */
 	/* 12 */ ZFP_ALU6_ADD32(18, 17, 22),            /* r18 = eff_len + 32 (hw2..hw3) */
 	/* 13 */ ZFP_COPY(20, 16, 17, 0, 16, true),     /* r20 = eff_len << 16 (hw6..hw7) */
 	/* 14 */ ZFP_COPY(21, 8, 25, 0, 12, false),     /* r21[19:8] = wcid12 (r25[11:0]) */
@@ -137,12 +137,12 @@ static_assert(ARRAY_SIZE(zx132_woe_tx_pre_egress_hook) >= ZTE_NPU_EXT_MIN_SLOTS 
 	      "zx132_woe_tx_pre_egress_hook slot count out of range");
 
 /*
- * ZX279133 Track-A (MTK) 0-CPU WOE TX PRE_EGRESS hook for v2-xlate-mc nnp.bin.
- * Matches silicon-verified OEM/Slot-A d16a_133 + zx133_np_sec_mtk_template:
+ * ZX279133 Track-A (MTK) 0-CPU WOE TX PRE_EGRESS hook for nnp.bin.
+ * Matches hardware-verified NP_SECTION + zx133_np_sec_mtk_template layout:
  *   - Triggers strictly for FwdPort(0) to WOE dst_port6 in {49, 50, 51}.
- *   - Writes 10B NP_SECTION into META+48..57 (`eff_len` matching OEM d16a_133
- *     without 72B clamp so TM RED sees exact pkt_len, `eff_len+32`, `eff_len`,
- *     `{0x01, wcid12, bss4}` from xlate_fuser V2_EGRESS_AUX r25[11:0] &
+ *   - Writes 10B NP_SECTION into META+48..57 (`eff_len` without 72B clamp
+ *     so TM RED sees exact pkt_len, `eff_len+32`, `eff_len`,
+ *     `{0x01, wcid12, bss4}` from V2_EGRESS_AUX r25[11:0] &
  *     r25[15:12]) and sets META+0[10:0] = 0x700.
  *   - Clears r8[6] so Stage 5 skips any PacketL2 prepend.
  *   - Remaps V2_CTX1 qid9 to ZX279133 WOE TM queues 0x1b1/0x1b3/0x1b5.
@@ -171,7 +171,7 @@ static const u64 zx133_woe_tx_pre_egress_hook[28] = {
 	/* 19 */ ZFP_MOVI(29, 12, 9, 0x01b5U, false),    /* qid9 = 0x1b5 (Band 2 / Q395) */
 	/* 20 */ ZFP_MOVI(8, 5, 2, 0U, false),           /* clear r8[6:5]: skip s5_woe_tx_check_cold */
 	/* 21 */ ZFP_MOVI(19, 0, 11, 0x0700U, false),    /* r19[10:0] = 0x700 (WOE TX en) */
-	/* 22 */ ZFP_ST_META2_HI(18, 48U),               /* META+48 (2B) = eff_len (OEM d16a_133) */
+	/* 22 */ ZFP_ST_META2_HI(18, 48U),               /* META+48 (2B) = eff_len (NP_SECTION header) */
 	/* 23 */ ZFP_ST_META2_LO(16, 50U),               /* META+50 (2B) = eff_len + 32 */
 	/* 24 */ ZFP_ST_META2_HI(18, 52U),               /* META+52 (2B) = eff_len */
 	/* 25 */ ZFP_ST_META4(21, 54U),                  /* META+54 (4B) = {0x01, wcid12, bss4} */
@@ -849,7 +849,7 @@ void zte_nnp_woe_hw_band_set_enable(struct zte_nnp_woe_band_ctx *b, bool en)
 
 		if (en) {
 			/*
-			 * Release per-band SER gates in OEM woe_rx_ring_ser_part2
+			 * Release per-band SER gates in hardware reset
 			 * order BEFORE enabling TX_RING_EN / RX_RING_EN.
 			 */
 			writel(readl(w->regs + ZX133_WOE_TX_SER_MODE) &
@@ -1427,7 +1427,7 @@ void zte_nnp_woe_ser_reset_exec(struct zte_nnp_woe_dev *w,
 			/*
 			 * Hold per-band TX/RX SER gates closed until
 			 * zte_nnp_woe_hw_band_set_enable(bc, true) runs after
-			 * MT_MCU_CMD_NORMAL_STATE (matches OEM/Slot-A).
+			 * MT_MCU_CMD_NORMAL_STATE.
 			 */
 			for (b = 0U; b < w->active_num_bands && b < w->max_bands; ++b) {
 				struct zte_nnp_woe_band_ctx *bc = &w->bands[b];

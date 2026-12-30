@@ -515,7 +515,7 @@ void nnp_pon_gpon_set_tx_enable(struct nnp_pon_ctx *pon, bool enable)
 		u32 tx_cfg = ((is_132 ? 0x11U : 0x12U) << 8) | 0x01U;
 
 		/*
-		 * OEM zte_gpon.ko:
+		 * GPON laser/optical control register bit definitions:
 		 *  - 0x98000 BIT(0) = OnuLongShine (1 forces Rogue CW!)
 		 *  - 0x98000 BIT(1) = OnuLaserTxForceClose (1 = forced OFF, 0 = TDMA)
 		 *  - 0x00068 BIT(1) = Rogue ONU detector, BIT(2) = GPON BEN,
@@ -2171,7 +2171,7 @@ int nnp_pon_hw_apply_mode(struct nnp_pon_ctx *pon, u8 mode, bool force)
 		nnp_pon_gpon_set_tx_enable(pon, false);
 		writel(0U, pon->pon_base + 0x84094U);
 
-		/* OEM RxConfigSet(1,1,1), MTU=2000 & PLI slice 0x190 */
+		/* Enable GPON RX path, MTU=2000 & PLI slice 0x190 */
 		writel(BIT(0), pon->pon_base + 0x90000U);
 		writel((readl(pon->pon_base + 0x90004U) & ~0x3fffU) | 2000U,
 		       pon->pon_base + 0x90004U);
@@ -2348,7 +2348,7 @@ static void nnp_pon_poll_xgmac_locked(struct nnp_pon_ctx *pon)
 		}
 	}
 
-	/* 200ms O5 `0x5949c` stall recovery (`zte_xgpon.ko`) */
+	/* 200ms O5 `0x5949c` RX stall watchdog recovery */
 	if (pon->ploam_fsm.onu_state == 5U &&
 	    time_after_eq(jiffies, pon->next_o5_wd_jiffies)) {
 		u32 cur = readl(pon->pon_base + 0x5949cU);
@@ -2537,7 +2537,7 @@ static void nnp_pon_gpon_send_ploam_rep(struct nnp_pon_ctx *pon,
 	     ((u32)content[0] << 8) | content[1];
 	w1 = get_unaligned_be32(&content[2]);
 	w2 = get_unaligned_be32(&content[6]);
-	/* OEM zteGponOnuMacMessageSend: 0x98058 = (repeat << 16) | 3 */
+	/* Trigger GPON PLOAM TX: 0x98058 = (repeat << 16) | 3 */
 	writel((rep << 16) | 0x3U, pon->pon_base + 0x98058U);
 	writel(w0, pon->pon_base + 0x9804cU);
 	writel(w1, pon->pon_base + 0x98050U);
@@ -2706,7 +2706,7 @@ static void nnp_pon_poll_gpon_locked(struct nnp_pon_ctx *pon)
 	opt_ok = (rx_stat & (BIT(1) | BIT(0))) == BIT(1);
 	gpon_irq = readl(pon->pon_base + 0x80000U) & 0x1ffU;
 	gpon_rx_st = readl(pon->pon_base + 0x84014U);
-	/* OEM zte_gpon.ko: 0x84014 BIT(4) == 1 is RX LOF */
+	/* GPON RX status register: 0x84014 BIT(4) == 1 indicates RX LOF */
 	gpon_sync = opt_ok && !(gpon_rx_st & BIT(4));
 
 	if (gpon_irq)

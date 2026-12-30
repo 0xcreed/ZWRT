@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # nnp_direct_ft_selftest.sh —
-# On-Board L1..L4 Diagnostic & Acceptance Self-Test for ZWRT Slot C
+# On-Board L1..L4 Diagnostic & Acceptance Self-Test for ZWRT NNP
 # Intermediate-Layer-Free Direct `nf_flow_table -> NPU` Architecture (v5.0)
 # Supports both ZX279132 (4-core, 131k Bank-0 age, 16-Way ZCAM) and
 # ZX279133 (2-core, 262k Bank-0 age, 20-Way ZCAM).
@@ -19,7 +19,7 @@ pass() { PASS_CNT=$((PASS_CNT + 1)); printf "[PASS] %s\n" "$1"; }
 fail() { FAIL_CNT=$((FAIL_CNT + 1)); printf "[FAIL] %s\n" "$1" >&2; }
 skip() { SKIP_CNT=$((SKIP_CNT + 1)); printf "[SKIP] %s\n" "$1"; }
 
-echo "=== ZWRT Slot C Direct nf_flow_table -> NPU L1..L4 Self-Test (v5.0) ==="
+echo "=== ZWRT NNP Direct nf_flow_table -> NPU L1..L4 Self-Test (v5.0) ==="
 
 # L1: Core NNP Device, SoC Profile & Zero Shadow-Flowtable Verification
 if [ -c /dev/nnp ] && [ -f "$DBG_NNP/status" ] && [ -f "$DBG_NNP/ft_stats" ]; then

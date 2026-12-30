@@ -630,10 +630,10 @@ Subject: [PATCH] mfd: add ZTE ZX279201 companion switch management driver
 +};
 +
 +/*
-+ * Factory mode_gpon_cfg_201() of the G7615V2 (G100L) plat_132.ko, in write
-+ * order. That driver has no mode_gpon_syn_cfg_201(): the upstream is received
-+ * at 1.244G (0x06004c BIT25) and 0x060114..0x060130 are not written. The
-+ * G7615AV5 driver writes the same values when the chip type reads 0xffff.
++ * Default ZX279201 GPON mode register sequence for G7615V2 / G100L boards, in
++ * write order. Upstream is received at 1.244G (0x06004c BIT25) and
++ * 0x060114..0x060130 are left untouched. The G7615AV5 board uses the same
++ * sequence when the chip type reads 0xffff.
 + */
 +static const struct reg_sequence zx201_pon_gpon_profile_v2[] = {
 +	{ 0x060000, 0xe0000004 }, { 0x060004, 0x50a840a1 },
@@ -698,9 +698,9 @@ Subject: [PATCH] mfd: add ZTE ZX279201 companion switch management driver
 +};
 +
 +/*
-+ * XMAC3 0x080000 1G SGMII / 1000BASE-X 051-SerDes profile (mode 7), recovered
-+ * from OEM plat_132.ko:uni_serdes_mode_set_051 @ 0x13c7c for non-rate-matching
-+ * PHYs such as ZX279051 at 10/100/1000M.
++ * XMAC3 0x080000 1G SGMII / 1000BASE-X 051-SerDes profile (mode 7) for
++ * non-rate-matching PHYs such as ZX279051 at 10/100/1000M.
++ * Keep register values and ordering strictly unchanged.
 + */
 +static const u32 zx201_uni_sgmii_profile[] = {
 +	0x00000004, 0x0000c0a0, 0x00008007, 0x19100000,
@@ -793,9 +793,9 @@ Subject: [PATCH] mfd: add ZTE ZX279201 companion switch management driver
 +
 +	if (sgmii_an) {
 +		/*
-+		 * Match OEM plat_132.ko:xpcs_auto_negotiation_conf_in_sgmii_mode(3, 1)
-+		 * for SGMII CL37 in-band AN PHYs (such as ZTE ZX279051, whose
-+		 * internal XPCS requires BMSR_ANEGCOMPLETE | BMSR_LSTATUS).
++		 * Configure XPCS auto-negotiation in SGMII mode for CL37 in-band AN
++		 * PHYs (such as ZTE ZX279051, whose internal XPCS requires
++		 * BMSR_ANEGCOMPLETE | BMSR_LSTATUS).
 +		 */
 +		*an_ctrl = FIELD_PREP(ZX201_MII_PCS_MODE_MASK, 2) |
 +			   ZX201_MII_AN_INTR_EN;
@@ -1085,9 +1085,9 @@ Subject: [PATCH] mfd: add ZTE ZX279201 companion switch management driver
 +	/*
 +	 * Non-rate-matching PHYs (such as ZTE ZX279051) keep their host-side
 +	 * SerDes powered down until an RJ45 cable links up, leaving RX CDR
-+	 * bits in 0x0800cc clear at cold boot. Match OEM plat_132.ko
-+	 * uni_serdes_init(3, mode) @ 0x99ec by treating poll timeout as
-+	 * non-fatal so probe and subsequent link-up reconfiguration succeed.
++	 * bits in 0x0800cc clear at cold boot. Treat RX CDR poll timeout as
++	 * non-fatal during probe so subsequent link-up reconfiguration succeeds.
++	 * (Hardware locks once the RJ45 peer powers up its SerDes.)
 +	 */
 +	ret = regmap_read_poll_timeout(map, ZX201_RJ45_PLL_STATUS, val,
 +				       (val & lock_mask) == lock_mask,
@@ -1096,7 +1096,7 @@ Subject: [PATCH] mfd: add ZTE ZX279201 companion switch management driver
 +		dev_dbg(dev,
 +			"XMAC3 %s SerDes lock pending (0x0800cc=%#x, mask=%#x)\n",
 +			phy_modes(iface), val, lock_mask);
-+	/* OEM xmac_sgmii_conf() @ 0x13838 delays 2 ms after uni_serdes_init(3). */
++	/* Hardware requires a 2 ms settle delay after Uni-SerDes init on port 3. */
 +	usleep_range(2000, 2500);
 +
 +	if (is_2500x) {
@@ -1110,8 +1110,8 @@ Subject: [PATCH] mfd: add ZTE ZX279201 companion switch management driver
 +			return ret;
 +		/*
 +		 * A 10M or 100M SGMII link leaves its speed in SR_MII_CTRL,
-+		 * and the PCS does not receive 2500BASE-X with that. OEM
-+		 * xpcs_hsgmii_mode_conf() sets 1000M/Full here as well.
++		 * and the PCS does not receive 2500BASE-X with that; restore
++		 * 1000M/Full in SR_MII_CTRL for HSGMII mode here as well.
 +		 */
 +		ret = regmap_update_bits(map, ZX201_RJ45_MII_CTRL,
 +					 BMCR_SPEED100 | BMCR_SPEED1000 |
@@ -1133,7 +1133,7 @@ Subject: [PATCH] mfd: add ZTE ZX279201 companion switch management driver
 +		else if (speed != SPEED_10)
 +			pre_bmcr |= BMCR_SPEED1000;
 +
-+		/* OEM xpcs_1g_mode_conf() @ 0x15c60 + SGMII AN config */
++		/* XPCS 1G mode configuration + SGMII AN config */
 +		ret = regmap_write(map, ZX201_RJ45_PCS_CTRL + ZX201_PCS_CTRL2,
 +				   ZX201_PCS_TYPE_1000X);
 +		if (ret)

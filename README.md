@@ -4,32 +4,31 @@
 
 **简体中文** | [English](README.en.md)
 
-> **分支定位说明（重要 · 测试状态）**：
-> 当前 **`nnp`** 分支为 **自研开源 NNP（Native NPU Programmable Microcode Offload，原生 NPU 可编程微码卸载栈）架构的公开测试与前沿验证分支**，**目前仍处于测试状态**（`ZX279133` 主验证平台已完成首轮全链路实机压测，`ZX279132` 与更多社区机型及边缘场景仍在持续回归迭代）。
-> 若您需要**日常长期稳定运行**，请切换并使用主线稳定分支 **[`next`](../../tree/next)**。
+> **项目状态说明**：
+> 当前 **`nnp`** 分支采用 ZWRT **NNP（Native NPU Programmable Microcode Offload，原生 NPU 可编程微码卸载栈）** 架构（`ZX279133` 主验证平台已完成全链路实机压测，`ZX279132` 与更多社区机型及边缘场景仍在持续回归迭代）。
 
 基于 [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) `openwrt-25.12`（Linux `7.3.10`）的中兴 **ZX279133 / ZX279132 / ZX279131** 路由器与 10G 光猫开源固件。
 
-本分支以完全自研开源的 **NNP（Native NPU Programmable Microcode Offload）** 裸机微码固件（`nnp.bin`）与单体统一内核驱动（`kmod-nnp`）彻底取代原厂闭源 `zte_fe` / `ppe` / 分裂微码方案，实现从内核标准 `nf_flow_table` 到芯片 PPU/ZCAM/DDR/WOE/PON 硬件流水线的全栈开放、可验证与可扩展硬件加速。
+本分支采用 **全开源内核驱动与用户态生态（`GPL-2.0-only`）+ 独立自研预编译二进制微码固件（`nnp-firmware`，独立可再分发二进制许可，微码工具链暂不开源）** 的架构组合，以单体统一开源驱动（`kmod-nnp`）与独立自研预编译微码（`nnp.bin` / `nnp-eth.bin`）实现从内核标准 `nf_flow_table` 到芯片 PPU/ZCAM/DDR/WOE/PON 硬件流水线的可控、可扩展硬件加速。
 
-目录：[NNP 带来的核心提升](#nnp-带来的核心提升) · [当前实机测试进度](#当前实机测试进度测试中) · [功能特点](#功能特点) · [支持机型与适配状态](#支持机型与适配状态) · [快速编译](#快速编译) · [文档目录](#文档目录) · [问题反馈与参与开发](#问题反馈与参与开发) · [致谢与开源许可](#致谢与开源许可)
+目录：[NNP 核心架构](#nnp-核心架构) · [当前实机测试进度](#当前实机测试进度测试中) · [功能特点](#功能特点) · [支持机型与适配状态](#支持机型与适配状态) · [快速编译](#快速编译) · [文档目录](#文档目录) · [问题反馈与参与开发](#问题反馈与参与开发) · [致谢与开源许可](#致谢与开源许可)
 
 ---
 
-## NNP 带来的核心提升
+## NNP 核心架构
 
-**NNP** 全称为 **Native NPU Programmable Microcode Offload（原生 NPU 可编程微码卸载栈）**。相比沿用原厂闭源微码与外挂修补的传统路线，NNP 带来以下结构性跃升：
+**NNP** 全称为 **Native NPU Programmable Microcode Offload（原生 NPU 可编程微码卸载栈）**，为 `ZX279133` / `ZX279132` 提供统一的硬件卸载架构：
 
-| 维度 | 原厂 OEM / 传统闭源微码路线 | ZWRT **NNP**（自研开源裸机微码栈） |
-| :--- | :--- | :--- |
-| **微码与驱动架构** | 71 张分散表项、闭源二进制分裂（`mcode_intel`/`mcode_mtk`），依赖 `zte_fe`/`ppe` 耦合层 | 全开源模块化 IR 编译生成统一 `nnp.bin`（21 张运行时基础 SDT），单体 `nnp.ko` 同时覆盖 `ZX279133` 与 `ZX279132` |
-| **三层流表与共享 DDR 池** | `FAST_IKEY (0x2c)` 仅 4,096 槽；`SE-DDR Type 2` 在实硅存在超时缺陷 | **`L1 NPU (0-pkt 直通) → L2 SW Flowtable (兜底) → L3 CPU`**（`direct-FT v5`，512 MiB 最低内存底线）；`SDT 2/3/9/10` 共享 4-Way SE-DDR 池（512M **229,376 桶 / 56 chunks**，1G **253,952 桶 / 62 chunks**）+ 按需扩容 + `Soft-Park`（12k/6k cps）+ ZCAM Victim（`133` 2,432 / `132` 1,408）+ `133` 1:1 `HW_AGE`（262,144 深） |
-| **双栈、二层与隧道能力** | 不同原厂固件分别缺失对称双栈 PPPoE、`4in6` 或部分核心表 | 原生全对称 **IPv4 (`SDT 2`) / IPv6 (`SDT 3`) / NAPT66 (`SDT 9`) / 4in6·XLATE46 (`SDT 10`) + VLAN/QinQ + PPPoE (`SDT 5`) + VXLAN + L2 FDB (`SDT 1` 1,024 槽) + FTTR `UNI 56 (0x0702)` (`SDT 13`)** |
-| **Wi-Fi 6/7 WOE 0-CPU** | 依赖 `0x533`（`132` 不兼容）与硬编码微码槽，难以安全热卸载 | **0-ERAM MLO `ext32` + 动态 `SDT 17/18`（4,096 槽）+ `SPA_PROG` 双向 0-CPU 卸载**（覆盖 20 款 `mt76` 机型；实测 `G7615AV5` 双向 ~884 Mbps、`sirq ~3%`、`EQ2/EQ3` 100% 守恒） |
-| **硬件流控（SQM/PLCR）** | 原厂多套 QOS/FFE 表耦合，难以与标准 OpenWrt 协同 | 统一 `SDT 11` + `SDT 26`（**4,096 组**硬件 `SE_PLCR`）+ DSCP 分类/映射，按需门控零空耗 |
-| **外挂扩展与维护性** | 无标准动态指令槽池，改微码风险极高且难以热插拔 | 开放 **`PC [4096..8176)` 4,080 槽动态指令池**（3 锚点 `ext_hooks` + 4 个 `SPA_PROG`）、静态指令校验器与 **100% 刷 `IDLE` 安全卸载** |
+| 维度 | ZWRT **NNP**（全开源驱动 + 独立预编译微码） |
+| :--- | :--- |
+| **微码与驱动架构** | 独立自研预编译统一微码 `nnp.bin` / `nnp-eth.bin`（`nnp-firmware`，独立二进制许可；21 张运行时基础 SDT）+ 全开源单体驱动 `nnp.ko`（`GPL-2.0-only`），统一覆盖 `ZX279133` 与 `ZX279132` |
+| **三层流表与共享 DDR 池** | **`L1 NPU (0-pkt 直通) → L2 SW Flowtable (兜底) → L3 CPU`**（`direct-FT v5`，512 MiB 最低内存底线）；`SDT 2/3/9/10` 共享 4-Way SE-DDR 池（512M **229,376 桶 / 56 chunks**，1G **253,952 桶 / 62 chunks**）+ 按需扩容 + `Soft-Park`（12k/6k cps）+ ZCAM Victim（`133` 2,432 / `132` 1,408）+ `133` 1:1 `HW_AGE`（262,144 深） |
+| **双栈、二层与隧道能力** | 原生全对称 **IPv4 (`SDT 2`) / IPv6 (`SDT 3`) / NAPT66 (`SDT 9`) / 4in6·XLATE46 (`SDT 10`) + VLAN/QinQ + PPPoE (`SDT 5`) + VXLAN + L2 FDB (`SDT 1` 1,024 槽) + FTTR `UNI 56 (0x0702)` (`SDT 13`)** |
+| **Wi-Fi 6/7 WOE 0-CPU** | **0-ERAM MLO `ext32` + 动态 `SDT 17/18`（4,096 槽）+ `SPA_PROG` 双向 0-CPU 卸载**（覆盖 20 款 `mt76` 机型；实测 `G7615AV5` 双向 ~884 Mbps、`sirq ~3%`、`EQ2/EQ3` 100% 守恒） |
+| **硬件流控（SQM/PLCR）** | 统一 `SDT 11` + `SDT 26`（**4,096 组**硬件 `SE_PLCR`）+ DSCP 分类/映射，按需门控零空耗 |
+| **外挂扩展与维护性** | 开放 **`PC [4096..8176)` 4,080 槽动态指令池**（3 锚点 `ext_hooks` + 4 个 `SPA_PROG`）、静态指令校验器与 **100% 刷 `IDLE` 安全卸载** |
 
-> 完整 NNP vs OEM 详细对比、当前全部 SDT 表项规格、以及外挂指令槽驱动开发与「申领 / 注销」规范，请参阅：[`docs/architecture/nnp-architecture-and-ext-hooks.md`](docs/architecture/nnp-architecture-and-ext-hooks.md) 与 [`docs/architecture/nnp-ext-hooks-slot-ledger.md`](docs/architecture/nnp-ext-hooks-slot-ledger.md)（外挂指令槽使用总表与申请表）。
+> 完整 NNP 架构说明、当前全部 SDT 表项规格、以及外挂指令槽驱动开发与「申领 / 注销」规范，请参阅：[`docs/architecture/nnp-architecture-and-ext-hooks.md`](docs/architecture/nnp-architecture-and-ext-hooks.md) 与 [`docs/architecture/nnp-ext-hooks-slot-ledger.md`](docs/architecture/nnp-ext-hooks-slot-ledger.md)（外挂指令槽使用总表与申请表）。
 
 ---
 
@@ -56,18 +55,18 @@
 
 - **NNP 三层硬件级网络加速**：直接对接 OpenWrt 原生 `firewall4` / `nf_flow_table` 流量卸载（`direct-FT v5`，含 `FLOW_DISSECTOR_KEY_PPPOE`），遵循 `L1 NPU (0-pkt 直通) → L2 SW Flowtable → L3 CPU` 单向分级路径，最低内存底线 512 MiB；IPv4 / IPv6、VLAN + PPPoE 拨号、NAPT66、DS-Lite / XLATE46、VXLAN、纯二层桥接（`SDT 1=1024`）及 FTTR `UNI 56 (0x0702)` 均可由 PPU 硬件线速转发，并内置 `Soft-Park` 建流突刺保护与 WAN 闪断自动清流。
 - **原生 10G 光口（PON）与 FTTR 支持**：支持 XG-PON、XGS-PON、GPON、10G-EPON 光纤直连及双 BoB（如 `GN25L95`）硬件驱动，支持 AXI 安全停光、同制式 `zte-pond` 热重启防卡死保护与开机自动提取原厂校准参数；提供 LuCI 网页管理界面查看光功率/温度并配置 LOID / SN / MAC 完成注册。搭载 `ZX279201 + UX3326` 的 FTTR 主网关支持下行从光猫管理及 `0x0702` 0-CPU 转发，并在 LuCI 中自动隐藏内部伴随通道 `eth0` / `mini-olt` 防止误配。
-- **全开源 Wi-Fi 6 / Wi-Fi 7 与 0-CPU WED 卸载**：彻底弃用闭源 `mtwifi`，统一采用上游开源 `mt76`（MT7916 / MT7993）与 `ath12k`（QCN6224 / QCN9224），配合 `kmod-zte-nnp-wed` 实现双向 0-CPU WOE 硬件卸载、EQ2/EQ3 严格资源守恒，以及控制面帧、弱信号与深度休眠去抖的 CPU 兜底保护。
+- **全开源 Wi-Fi 6 / Wi-Fi 7 与 0-CPU WED 卸载**：统一采用上游开源 `mt76`（MT7916 / MT7993）与 `ath12k`（QCN6224 / QCN9224）无线驱动栈，配合 `kmod-zte-nnp-wed` 实现双向 0-CPU WOE 硬件卸载、EQ2/EQ3 严格资源守恒，以及控制面帧、弱信号与深度休眠去抖的 CPU 兜底保护。
 - **透明代理、VPN 与硬件加密提速**：内置 `kmod-npu-tun` 配合 NNP `SDT 15/16` FakeIP/TUN 硬件分流与 XDP 批处理，显著降低 Mihomo、Sing-box、Tailscale、WireGuard 的 CPU 开销；驱动内置 BTTL SEC 硬件加密引擎加速 AES-GCM、SM4、SHA、IPsec 与 TLS。
 - **硬件流控（SQM）与可扩展外挂指令槽**：默认关闭流控保持最高线速；开启后由 `SDT 26`（4,096 组 `SE_PLCR`）接管队列、DSCP 映射与限速。外部内核模块可通过 `nnp_ext_api.h` 在 `PC [4096..8176)` 动态申领微码槽、挂载自定义转发逻辑并在卸载时安全归零。
 - **标准编译流程，易于维护和扩展**：无需私有打包脚本，直接 `make menuconfig` 选择机型即可编译。社区适配新光猫通常只需新增设备树（`.dts`）与镜像定义（`.mk`）两个文件。
 
-> 架构专题文档：[`docs/architecture/nnp-architecture-and-ext-hooks.md`](docs/architecture/nnp-architecture-and-ext-hooks.md)（NNP vs OEM 对比、SDT 表清单与外挂指令槽开发） · [`docs/architecture/nnp-ext-hooks-slot-ledger.md`](docs/architecture/nnp-ext-hooks-slot-ledger.md)（外挂指令槽使用总表与申请表） · [`docs/build-and-packages/packages-matrix.md`](docs/build-and-packages/packages-matrix.md)（内置软件包矩阵）。
+> 架构专题文档：[`docs/architecture/nnp-architecture-and-ext-hooks.md`](docs/architecture/nnp-architecture-and-ext-hooks.md)（NNP 架构说明、SDT 表清单与外挂指令槽开发） · [`docs/architecture/nnp-ext-hooks-slot-ledger.md`](docs/architecture/nnp-ext-hooks-slot-ledger.md)（外挂指令槽使用总表与申请表） · [`docs/build-and-packages/packages-matrix.md`](docs/build-and-packages/packages-matrix.md)（内置软件包矩阵）。
 
 ---
 
 ## 支持机型与适配状态
 
-> **提示**：下表继承自主线 `next`（共 **35 款**实体硬件列表，其中 `target/linux/zte/` 含 33 款 `ZX279133`/`ZX279132` 实体机型的 57 个 `.mk` Profile（含 `-nowifi` 变体），另含 `ZX279131`/`ZX279128` 独立目标）；在当前 **`nnp` 测试分支**上，目前已完成 **`ZX279133`（`G7615AV5`）** 首轮全链路实机联调与压测验收，`ZX279132` 及其他机型正随测试推进逐步完成 NNP 验收。追求开箱即用的稳定体验请使用 **`next`** 分支。
+> **提示**：下表收录 **35 款**实体硬件（其中 `target/linux/zte/` 含 33 款 `ZX279133`/`ZX279132` 实体机型的 57 个 `.mk` Profile（含 `-nowifi` 变体），另含 `ZX279131`/`ZX279128` 独立目标）；目前已完成 **`ZX279133`（`G7615AV5`）** 首轮全链路实机联调与压测验收，`ZX279132` 及其他机型正随测试推进逐步完成 NNP 验收。
 
 刷机或选购前请先核对下表中的 **适配状态** 与 **刷机方式**：
 
@@ -84,8 +83,8 @@
 
 | 机型 | Profile 名称 | 芯片 / 内存 / 闪存 | 网口与无线规格 | 适配状态与说明 | 固件产物与刷机说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **中兴 ZXSLC SR1010** | `zte_zxslc-sr1010` | ZX279133 (双核)<br>512M / 128M SPI-NAND | 5× 2.5G 网口 (`RTL8372N`) + USB | <kbd>🟢 已验证</kbd><br>保留原厂双系统分区，支持与原厂固件互相切换 | `sysupgrade.bin` + `initramfs.itb`<br>[双分区直刷教程](docs/flashing/ttl-flash-sr1010.md) |
-| **中兴 ZXSLC SR1010 Max** | `zte_zxslc-sr1010-max` | ZX279133 (双核)<br>512M / 128M SPI-NAND | 5× 2.5G 网口 (`RTL8372N`) + USB | <kbd>🟢 已验证</kbd><br>合并为单系统大空间布局（106M UBI 可用空间，无原厂回退槽） | `sysupgrade.bin` + `initramfs.itb`<br>[单槽扩容刷机教程](docs/flashing/ttl-flash-sr1010.md) |
+| **中兴 ZXSLC SR1010** | `zte_zxslc-sr1010` | ZX279133 (双核)<br>512M / 128M SPI-NAND | 5× 2.5G 网口 (`RTL8372N`) + USB | <kbd>🟢 已验证</kbd><br>保留原厂双系统分区，支持与原厂固件互相切换；**自行编译正式包需传入本机备份的外部引导文件** | `initramfs.itb`（默认）；传入外部文件后出 `sysupgrade.bin`<br>[双分区直刷教程](docs/flashing/ttl-flash-sr1010.md) |
+| **中兴 ZXSLC SR1010 Max** | `zte_zxslc-sr1010-max` | ZX279133 (双核)<br>512M / 128M SPI-NAND | 5× 2.5G 网口 (`RTL8372N`) + USB | <kbd>🟢 已验证</kbd><br>合并为单系统大空间布局（106M UBI 可用空间，无原厂回退槽）；**自行编译正式包需传入本机备份的外部引导文件** | `initramfs.itb`（默认）；传入外部文件后出 `sysupgrade.bin`<br>[单槽扩容刷机教程](docs/flashing/ttl-flash-sr1010.md) |
 | **中兴 问天 BE7200 MAX**<br>*(ZXSLC SR7420)* | `zte_zxslc-sr7420` | ZX279133 (双核)<br>1G / 256M SPI-NAND | 1× 10G SFP+ + 4× 2.5G + USB 3.0 + 双频 **Wi-Fi 7** (`2× QCN6224` MLO) + RGB 灯板 | <kbd>🟡 部分可用</kbd><br>双槽回退、万兆光口与 Wi-Fi 7 AP/MLO 已实测；**自行编译需准备外部引导文件**，2.5G 极限吞吐待补测 | 传入外部文件后出 `sysupgrade.bin`<br>[命令行首刷教程](docs/flashing/ttl-flash-sr7420.md) · [硬件说明](docs/flashing/sr7420.md) |
 | **中兴 ZXHN Z500**（电信定制版）<br>*(理论支持 Z503 移动定制版、Z507 联通定制版、Z506 零售版)* | `zte_zxhn-z500` (`zx279128`) | ZX279128S (双核 A9)<br>128M / 128M SPI-NAND | 3× 1G 网口 (PPE) + MT7613BE / MT7603E | <kbd>🟡 部分可用</kbd><br>独立 `zx279128` 目标；有线路由/NAT、PPE 流卸载、单文件 `sysupgrade.bin`、2.4G/5G Wi-Fi（MT7603E + MT7613BE）及连续两次热重启均已实测 | `sysupgrade.bin` + `initramfs.uImage`<br>[TTL/TFTP 刷机教程](docs/flashing/ttl-flash-zxhn-z500.md) |
 
@@ -161,6 +160,9 @@ make download -j$(nproc)
 make -j$(nproc)
 ```
 
+> **关于 SR1010 / SR1010 Max 编译**：仓库不含原厂外部引导打包文件 `sr1010-uboot.bin` 与 `sr1010-header.bin`。未传入时构建会优雅降级为仅生成 `initramfs.itb`；如需生成 `sysupgrade.bin`，请按 [`docs/flashing/ttl-flash-sr1010.md`](docs/flashing/ttl-flash-sr1010.md) 从自己持有的设备本机备份提取后传入：
+> `SR1010_UBOOT_BIN=/path/to/sr1010-uboot.bin SR1010_HEADER_BIN=/path/to/sr1010-header.bin make -j$(nproc)`
+>
 > **关于 SR7420（问天 BE7200 MAX）编译**：仓库不含外部引导打包文件 `sr7420-uboot.bin` 与 `sr7420-header.bin`。生成 `sysupgrade.bin` 前请按 [`docs/flashing/sr7420.md`](docs/flashing/sr7420.md) 准备文件并核对 SHA256，再通过 `SR7420_UBOOT_BIN=... SR7420_HEADER_BIN=... make -j$(nproc)` 编译。
 
 ---
@@ -174,7 +176,7 @@ make -j$(nproc)
 | **`docs/flashing/`** | [刷机安全须知与机型刷机总表](docs/flashing/README.md) | [Flashing Guide & Board Index](docs/flashing/README.en.md) | TTL 接线防变砖须知、5 类分区方案区别，以及 22 篇单机型详细刷机步骤 |
 | **`docs/build-and-packages/`** | [编译指南](docs/build-and-packages/build-guide.md) · [内置软件包与插件说明](docs/build-and-packages/packages-matrix.md) | [Build Guide](docs/build-and-packages/build-guide.en.md) · [Packages Matrix](docs/build-and-packages/packages-matrix.en.md) | 编译环境准备、特殊机型构建参数、默认驱动与可选 LuCI 插件清单 |
 | **`docs/diagnostics/`** | [硬件自检、常见排障与提单指南](docs/diagnostics/selftest-and-troubleshooting.md) | [Self-Test & Troubleshooting](docs/diagnostics/selftest-and-troubleshooting.en.md) | `zwrt-ppu-selftest` 10 域自检与 `nnp_direct_ft_selftest.sh` 解读、光口/无线/流控排查工具与日志脱敏说明 |
-| **`docs/architecture/`** | **[NNP 架构对比、SDT 表清单与外挂指令槽开发](docs/architecture/nnp-architecture-and-ext-hooks.md)** · **[外挂指令槽使用总表与申请表](docs/architecture/nnp-ext-hooks-slot-ledger.md)** | **[NNP Architecture & Ext-Hooks Guide](docs/architecture/nnp-architecture-and-ext-hooks.en.md)** · **[External Slot Ledger & Application Form](docs/architecture/nnp-ext-hooks-slot-ledger.en.md)** | NNP vs OEM 全维度对比、当前全部 SDT/DDR 表项与 12 特性位、外挂指令槽使用总表与社区 PR 申请规范 |
+| **`docs/architecture/`** | **[NNP 架构说明、SDT 表清单与外挂指令槽开发](docs/architecture/nnp-architecture-and-ext-hooks.md)** · **[外挂指令槽使用总表与申请表](docs/architecture/nnp-ext-hooks-slot-ledger.md)** | **[NNP Architecture & Ext-Hooks Guide](docs/architecture/nnp-architecture-and-ext-hooks.en.md)** · **[External Slot Ledger & Application Form](docs/architecture/nnp-ext-hooks-slot-ledger.en.md)** | NNP 架构总览、当前全部 SDT/DDR 表项与 12 特性位、外挂指令槽使用总表与社区 PR 申请规范 |
 | **`docs/development/`** | [新机型适配与 PR 提交规范](docs/development/new-device-and-pr-guide.md) | [Board Porting & PR Standards](docs/development/new-device-and-pr-guide.en.md) | 原厂硬件信息采集清单、`.dts + .mk` 模板、内核补丁与微码修改规范 |
 
 ---
@@ -228,6 +230,9 @@ ZWRT 的持续演进离不开上游开源社区的技术积累，也离不开众
 
 同时感谢每一位在 GitHub Issues 和社区群组中协助测试 `initramfs` 内存包、反馈 `zwrt-ppu-selftest` 报告、核对指示灯 GPIO 与不同运营商硬件批次差异的用户。
 
-### 4. 开源许可证
+### 4. 开源许可证与合规声明
 
-本项目主体遵循 **[GPL-2.0-only](COPYING)** 开源许可证；仓库内收录的各独立软件包、固件与主题组件分别遵循其各自声明的开源许可证（GPL-2.0、Apache-2.0、BSD、MIT、AGPL-3.0 等）。
+- **开源代码主体（`GPL-2.0-only`）**：本仓库中的内核驱动（含 `kmod-nnp`、`kmod-zte-nnp-wed` 等）、内核补丁、设备树、用户态工具与 LuCI 插件主体遵循 **[GPL-2.0-only](COPYING)** 开源许可证；仓库内收录的其他独立第三方软件包与主题组件分别遵循其各自声明的开源许可证（GPL-2.0、Apache-2.0、BSD、MIT、AGPL-3.0 等）。
+- **独立预编译二进制微码许可（`nnp-firmware`）**：`package/firmware/zte/files/nnp/` 下的 `nnp.bin` 与 `nnp-eth.bin` 为本项目完全独立自研生成的预编译二进制微码（不含任何原厂固件代码），在运行时由 GPLv2 开源驱动通过 Linux 标准 `request_firmware()` 接口加载，实行许可证隔离并单独适用 **[`LicenseRef-ZWRT-NNP-Firmware`](package/firmware/zte/LICENSE.nnp-firmware)**：允许随 ZWRT 免费非商业使用与原样再分发，禁止商业售卖、篡改及反编译；微码编译器工具链暂不开源。
+- **非官方第三方项目免责声明**：ZWRT 为独立的第三方社区开源项目，与中兴通讯股份有限公司（ZTE Corporation）及任何运营商/设备商**无任何关联、隶属、授权或背书关系**。文中出现的芯片型号、产品名称与商标仅用于说明硬件兼容性，其权利归各自原权利人所有。
+- **不分发原厂固件与合规使用提示**：本仓库**不存储、不分发**任何厂商专有原厂固件、引导程序（U-Boot）或专有微码二进制文件。对于依赖外部原厂引导模板打包的机型（如 `SR1010` / `SR7420`），用户须仅从自己合法拥有的物理设备本机备份提取相关文件，且仅限用于个人学习、研究与合法非商业用途；用户须自行承担刷机风险并遵守所在地法律法规及运营商网络接入规范。

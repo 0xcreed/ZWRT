@@ -2,32 +2,32 @@
 
 [简体中文](nnp-architecture-and-ext-hooks.md) | **English** · [External Slot Ledger & Application Form](nnp-ext-hooks-slot-ledger.en.md) · [Documentation](../README.en.md) · [Back to Project Root](../../README.en.md)
 
-> **Branch Note**: This document covers the ZWRT **`nnp`** testing branch (fully open-source bare-metal NPU microcode stack). The `nnp` branch is actively developed and hardware-tested; for long-term daily production stability, continue using the **`next`** branch.
+> **Architecture Note**: This document covers the ZWRT **`nnp`** branch (fully open-source `GPL-2.0-only` kernel drivers + independently developed precompiled binary microcode `nnp-firmware`).
 
 ---
 
 ## 1. What Is NNP?
 
-**NNP (Native NPU Programmable Microcode Offload)** is ZWRT's clean-room open-source bare-metal NPU microcode and kernel driver stack built from scratch for ZTE **ZX279133 / ZX279132** SoCs:
+**NNP (Native NPU Programmable Microcode Offload)** is ZWRT's clean-room NPU hardware offload driver and microcode stack for ZTE **ZX279133 / ZX279132** SoCs:
 
-- **Fully Open-Source Modular Microcode (`nnp.bin`)**: Compiled from structured IR modules (`00_ingress_parse` through `11_wiretap`) with a self-describing Manifest and TLVs (including TLV `0x0306` external hook descriptors), completely eliminating closed-source vendor microcode blobs.
-- **Unified Monolithic Kernel Driver (`kmod-nnp` / `nnp.ko`)**: Drives both `ZX279133` and `ZX279132` from one codebase, binds directly to Linux `nf_flow_table` / `TC_SETUP_CLSFLOWER` (zero closed-source `zte_fe`/`ppe` coupling), and exposes a clean dynamic extension API (`nnp_ext_api.h`) for secondary companion modules such as `kmod-zte-nnp-wed`, USB, and tunnels.
+- **Independently Developed Precompiled Microcode (`nnp-firmware`: `nnp.bin` / `nnp-eth.bin`)**: Self-describing Manifest and TLVs (including TLV `0x0306` external hook descriptors), containing zero vendor/OEM firmware code, loaded by the GPLv2 driver via `request_firmware()`. Redistributed for non-commercial use under [`LICENSE.nnp-firmware`](../../package/firmware/zte/LICENSE.nnp-firmware) (`LicenseRef-ZWRT-NNP-Firmware`); microcode compiler toolchain is not open-sourced.
+- **Fully Open-Source Unified Kernel Driver (`kmod-nnp` / `nnp.ko`, `GPL-2.0-only`)**: Drives both `ZX279133` and `ZX279132` from one codebase, binds directly to Linux `nf_flow_table` / `TC_SETUP_CLSFLOWER` (zero closed-source `zte_fe`/`ppe` coupling), and exposes a clean dynamic extension API (`nnp_ext_api.h`) for secondary companion modules such as `kmod-zte-nnp-wed`, USB, and tunnels.
 
 ---
 
-## 2. NNP vs. Vendor OEM Comparison
+## 2. NNP Core Architecture Overview
 
-| Dimension | Vendor OEM (Closed Microcode + `zte_fe`/`ppe`) | ZWRT **NNP** (Open-Source Bare-Metal Stack) | Engineering Benefit |
-| :--- | :--- | :--- | :--- |
-| **Microcode Format** | Closed-source binaries split across incompatible wireless variants (`mcode_intel` / `mcode_mtk`) | 12 open-source IR modules compiled into unified `nnp.bin` / `nnp-eth.bin` with self-describing Manifest | Auditable single source of truth across boards |
-| **Platform Unification** | Split `ZX279133` / `ZX279132` drivers with hardcoded registers and legacy kernel patches | Single `nnp.ko` supporting both `ZX279133` & `ZX279132` with Manifest-driven hardware adaptation | Dramatically lower maintenance and clean module boundaries |
-| **3-Tier Flow & Shared DDR Pool** | `FAST_IKEY (0x2c)` limited to **4,096** slots; vendor `SE-DDR Type 2` hits lookup timeouts on silicon | **`L1 NPU (0-pkt direct) → L2 SW → L3 CPU`** (`direct-FT v5`, 512 MiB floor); shared `SDT 2/3/9/10` 4-way SE-DDR pool (`229,376` / 56 chunks on 512M; `253,952` / 62 chunks on 1G) + ZCAM victim (`133`: `2,432` / `132`: `1,408`) + 1:1 `HW_AGE` on 133 | On-demand chunk growth, zero-leak aging, and `Soft-Park` (12k/6k cps) burst protection |
-| **IPv6 & Dual-Stack PPPoE** | `mcode_intel` lacks symmetric dual-stack PPPoE; `mcode_mtk` omits `4in6` and 13 tables | Native **IPv6 Exact40 (`SDT 3`) + NAPT66 (`SDT 9`) + XLATE46 (`SDT 10`) + VLAN/QinQ + PPPoE (`SDT 5`) + L2 FDB (`SDT 1=1024`) + FTTR `UNI 56 (0x0702)` (`SDT 13`)** | One firmware covers ISP dual-stack PPPoE, DS-Lite, and FTTR 0-CPU offload |
-| **Wi-Fi 6/7 WOE Offload** | Relies on `0x533` (`ZX279132`-incompatible) and hardcoded microcode slots; unsafe hot-unload | **0-ERAM MLO `ext32` + dynamic `SDT 17/18` (4,096 slots) + `SPA_PROG` bidirectional 0-CPU offload** (20 `mt76` boards) + L2 SW / CPU control fallback | Bench-verified ~884 Mbps bidirectional on `G7615AV5` (~97.8% UL / 99.96% DL 0-CPU, `EQ2/EQ3` conserved) |
-| **Table Complexity** | **71** tightly coupled legacy tables with opaque boundaries | Streamlined to **20** well-defined logical SDTs (`SDT 0..18, 26` + DDR 4-way) | Deterministic lookup latency and statically verifiable WCET |
-| **QoS / SQM & Real-Time Stats** | Coupled to vendor `FFE` and proprietary tables | `SDT 11` (DSCP) + `SDT 26` (**4,096** `SE_PLCR` policers) + `SE_STAT 0x1d` (`base_blk=0x9081`, 1,024 per-flow/shared counter groups) | Zero overhead when disabled; exact per-flow real-time rates with zero double-counting |
-| **External Instruction Slots** | No dynamic pool; patching fixed addresses is risky and lacks verification/cleanup | Open **`PC [4096..8176)` 4,080-slot** dynamic pool (3 hook anchors + 4 `SPA_PROG`) with built-in ISA validator | Safe runtime hot-attach, hot-replace, and zero-residue unload |
-| **Verification & Hot Unload** | No independent simulation or unload zeroing guarantee; `rmmod` risks runaway microthreads | Offline simulation + unload restores hook → `ME_NOT_IDLE` drain → **100% `IDLE` scrub** | Repeatable load/unload without destabilizing the system |
+| Dimension | ZWRT **NNP** (Open-Source Driver + Precompiled Microcode) | Engineering Design Goal |
+| :--- | :--- | :--- |
+| **Microcode Format & License** | Independently developed unified precompiled `nnp.bin` / `nnp-eth.bin` (`LicenseRef-ZWRT-NNP-Firmware`) with self-describing Manifest | Single runtime microcode baseline across boards with clear license separation |
+| **Platform Unification** | Single `nnp.ko` supporting both `ZX279133` & `ZX279132` with Manifest-driven hardware adaptation | Low maintenance and clean boundaries between core driver and companion modules |
+| **3-Tier Flow & Shared DDR Pool** | **`L1 NPU (0-pkt direct) → L2 SW → L3 CPU`** (`direct-FT v5`, 512 MiB floor); shared `SDT 2/3/9/10` 4-way SE-DDR pool (`229,376` / 56 chunks on 512M; `253,952` / 62 chunks on 1G) + ZCAM victim (`133`: `2,432` / `132`: `1,408`) + 1:1 `HW_AGE` on 133 | On-demand chunk growth, zero-leak aging, and `Soft-Park` (12k/6k cps) burst protection |
+| **IPv6 & Dual-Stack PPPoE** | Native **IPv6 Exact40 (`SDT 3`) + NAPT66 (`SDT 9`) + XLATE46 (`SDT 10`) + VLAN/QinQ + PPPoE (`SDT 5`) + L2 FDB (`SDT 1=1024`) + FTTR `UNI 56 (0x0702)` (`SDT 13`)** | Single firmware covers ISP dual-stack PPPoE, DS-Lite, and FTTR 0-CPU offload |
+| **Wi-Fi 6/7 WOE Offload** | **0-ERAM MLO `ext32` + dynamic `SDT 17/18` (4,096 slots) + `SPA_PROG` bidirectional 0-CPU offload** (20 `mt76` boards) + L2 SW / CPU control fallback | Bench-verified ~884 Mbps bidirectional on `G7615AV5` (~97.8% UL / 99.96% DL 0-CPU, `EQ2/EQ3` conserved) |
+| **Table Architecture** | **20** well-defined logical SDTs (`SDT 0..18, 26` + DDR 4-way) | Deterministic lookup latency and statically verifiable WCET |
+| **QoS / SQM & Real-Time Stats** | `SDT 11` (DSCP) + `SDT 26` (**4,096** `SE_PLCR` policers) + `SE_STAT 0x1d` (`base_blk=0x9081`, 1,024 per-flow/shared counter groups) | Zero overhead when disabled; exact per-flow real-time rates with zero double-counting |
+| **External Instruction Slots** | Open **`PC [4096..8176)` 4,080-slot** dynamic pool (3 hook anchors + 4 `SPA_PROG`) with built-in ISA validator | Safe runtime hot-attach, hot-replace, and zero-residue unload |
+| **Verification & Hot Unload** | Offline simulation + unload restores hook → `ME_NOT_IDLE` drain → **100% `IDLE` scrub** | Repeatable load/unload without destabilizing the system |
 
 ---
 

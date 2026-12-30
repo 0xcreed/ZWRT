@@ -100,5 +100,5 @@ body:
       label: Terms
       description: By submitting this issue, you agree to the terms below.
       options:
-        - label: I am reporting an issue for the ZWRT `next` branch (ZWRT Next v3.0), not an unsupported downstream fork.
+        - label: I am reporting an issue for the official ZWRT (`nnp` branch), not an unsupported downstream fork.
           required: true

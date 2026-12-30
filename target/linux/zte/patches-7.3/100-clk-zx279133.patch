@@ -1141,7 +1141,7 @@ Subject: [PATCH] clk: add ZX279133 clock and reset definitions
 + * ZX279132 28nm CPU PLL (pll_2200m_clk @ 0x10e10080, zx-pll,factor = <0x2>):
 + * Hardware formula (25 MHz * 2 * fbdiv / (refdiv * postdiv1 * postdiv2)).
 + * Live G7615 silicon at 1100 MHz reads CONFIG0=0x40102c11, CONFIG1=0x1f000000:
-+ * On ZX279132 (proven from G7615 SPL 0x8264..0x8414 and live U-Boot register
++ * On ZX279132 (verified via live U-Boot register readback and hardware
 + * dump 0x10e10080=0x40102c11, 0x10e10084=0x1f000000):
 + * - CONFIG0 BIT(30) is LOCK (1=locked), CONFIG0 BIT(28) is kept 0.
 + * - CONFIG1 BIT(28) is active-high ENABLE (1=EN, 0=PD), matching pll-en-bit = <0x1c>.
@@ -2216,7 +2216,7 @@ Subject: [PATCH] clk: add ZX279133 clock and reset definitions
 +
 +		/*
 +		 * ZX279133-only early CCI bus boost: switch TOPCRM+0x04[6:4] from
-+		 * OEM 500 MHz (idx 7) to clk688m (idx 6, pll-1376m / 2 = 688.128 MHz)
++		 * boot 500 MHz (idx 7) to clk688m (idx 6, pll-1376m / 2 = 688.128 MHz)
 +		 * before peripheral DMA probes. pll-1376m is always-on (shared with
 +		 * a53_mclk 688 MHz OPP / clk344m / clk172m). 132 (614.4M) untouched.
 +		 */
@@ -2473,7 +2473,7 @@ Subject: [PATCH] clk: add ZX279133 clock and reset definitions
 +		u32 val;
 +
 +		/*
-+		 * OEM zx279132.dts marks gephy_pclk (0x44 BIT(4)), pon_core_wclk
++		 * ZX279132 DTS marks gephy_pclk (0x44 BIT(4)), pon_core_wclk
 +		 * (0x48 BIT(4)), and pon_woe0_wclk (0x48 BIT(9)) ignore-unused so
 +		 * internal GE PHYs (0xb..0xd) and NPPT/PON blocks stay clocked.
 +		 */
