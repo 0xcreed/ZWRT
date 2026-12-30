@@ -28,6 +28,9 @@
 #include <linux/uaccess.h>
 #include <linux/unaligned.h>
 #include <net/net_namespace.h>
+#if IS_BUILTIN(CONFIG_NET_DSA)
+#include <net/dsa.h>
+#endif
 #include <net/netfilter/nf_flow_table.h>
 
 #include "nnp_kmod.h"
@@ -234,6 +237,14 @@ static bool nnp_match_phys_ifname(const struct nnp_priv *priv,
 		*out_hw_port = priv->primary_hw_port;
 		return true;
 	}
+	if (priv->has_lan_conduit) {
+		struct net_device *lan_ndev = READ_ONCE(priv->lan_ndev);
+
+		if (lan_ndev && !strcmp(lan_ndev->name, ifname)) {
+			*out_hw_port = NNP_LAN_CONDUIT_HW_PORT;
+			return true;
+		}
+	}
 	if (priv->pon_ndev && !strcmp(priv->pon_ndev->name, ifname)) {
 		*out_hw_port = priv->pon_hw_port;
 		return true;
@@ -249,6 +260,32 @@ static bool nnp_match_phys_ifname(const struct nnp_priv *priv,
 		*out_hw_port = priv->pon_hw_port ? priv->pon_hw_port : 6U;
 		return true;
 	}
+	return false;
+}
+
+static bool nnp_match_dsa_lan_netdev(const struct nnp_priv *priv,
+				     const struct net_device *ndev,
+				     u8 *out_hw_port)
+{
+#if IS_BUILTIN(CONFIG_NET_DSA)
+	struct net_device *lan_ndev;
+
+	if (!priv || !priv->has_lan_conduit || !ndev)
+		return false;
+	lan_ndev = READ_ONCE(priv->lan_ndev);
+	if (!lan_ndev)
+		return false;
+	if (ndev == lan_ndev ||
+	    (dsa_user_dev_check(ndev) &&
+	     dev_get_iflink(ndev) == lan_ndev->ifindex)) {
+		*out_hw_port = NNP_LAN_CONDUIT_HW_PORT;
+		return true;
+	}
+#else
+	(void)priv;
+	(void)ndev;
+	(void)out_hw_port;
+#endif
 	return false;
 }
 
@@ -279,29 +316,38 @@ static bool nnp_resolve_ifname_to_hw_port(const struct nnp_kmod_priv *vpriv,
 			return true;
 	}
 
-	/* Walk lower netdevices (VLAN / bridge / PPPoE / macvlan) */
+	/* Walk lower netdevices (VLAN / bridge / PPPoE / macvlan / DSA) */
 	ndev = dev_get_by_name(&init_net, ifname);
 	if (!ndev)
 		return false;
 
-	if (is_vlan_dev(ndev)) {
+	if (nnp_match_dsa_lan_netdev(priv, ndev, out_hw_port))
+		found = true;
+
+	if (!found && is_vlan_dev(ndev)) {
 		struct net_device *real = vlan_dev_real_dev(ndev);
 
-		if (real && nnp_match_phys_ifname(priv, real->name, out_hw_port))
+		if (real &&
+		    (nnp_match_phys_ifname(priv, real->name, out_hw_port) ||
+		     nnp_match_dsa_lan_netdev(priv, real, out_hw_port)))
 			found = true;
 	}
 	if (!found) {
 		rcu_read_lock();
 		netdev_for_each_lower_dev(ndev, lower, iter) {
-			if (nnp_match_phys_ifname(priv, lower->name, out_hw_port)) {
+			if (nnp_match_phys_ifname(priv, lower->name, out_hw_port) ||
+			    nnp_match_dsa_lan_netdev(priv, lower, out_hw_port)) {
 				found = true;
 				break;
 			}
 			if (is_vlan_dev(lower)) {
 				struct net_device *real = vlan_dev_real_dev(lower);
 
-				if (real && nnp_match_phys_ifname(priv, real->name,
-								  out_hw_port)) {
+				if (real &&
+				    (nnp_match_phys_ifname(priv, real->name,
+							   out_hw_port) ||
+				     nnp_match_dsa_lan_netdev(priv, real,
+							      out_hw_port))) {
 					found = true;
 					break;
 				}

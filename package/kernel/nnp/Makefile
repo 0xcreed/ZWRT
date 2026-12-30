@@ -46,6 +46,8 @@ define Build/InstallDev
 	$(INSTALL_DIR) $(1)/usr/include/zte $(1)/usr/include/linux $(1)/usr/share/nnp
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/nnp_uapi.h $(1)/usr/include/zte/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/nnp_ext_api.h $(1)/usr/include/zte/
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/zx279133-lan.h $(1)/usr/include/zte/
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/zx279133-stats.h $(1)/usr/include/zte/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/zte_pon_uapi.h $(1)/usr/include/zte/zte_pon.h
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/zte_pon_uapi.h $(1)/usr/include/linux/zte_pon.h
 	if [ -f "$(PKG_SYMVERS_DIR)/nnp.symvers" ]; then $(INSTALL_DATA) "$(PKG_SYMVERS_DIR)/nnp.symvers" $(1)/usr/share/nnp/Module.symvers; fi
