@@ -3630,12 +3630,7 @@ static int nnp_register_tap_netdev(struct nnp_priv *priv)
 		return -ENOMEM;
 	SET_NETDEV_DEV(tap, priv->dev);
 	strscpy(tap->name, "nnp-tap0", IFNAMSIZ);
-	tap->tstats = devm_netdev_alloc_pcpu_stats(priv->dev,
-						   struct pcpu_sw_netstats);
-	if (!tap->tstats) {
-		free_netdev(tap);
-		return -ENOMEM;
-	}
+	tap->pcpu_stat_type = NETDEV_PCPU_STAT_TSTATS;
 	eth_hw_addr_random(tap);
 	tap->flags |= IFF_NOARP;
 	tap->netdev_ops = &nnp_tap_netdev_ops;
@@ -3687,14 +3682,7 @@ static int nnp_register_ge_ports(struct nnp_priv *priv)
 		if (!of_property_read_string(port_np, "label", &label) &&
 		    label && label[0] && dev_valid_name(label))
 			strscpy(ndev->name, label, IFNAMSIZ);
-		ndev->tstats = devm_netdev_alloc_pcpu_stats(
-			priv->dev, struct pcpu_sw_netstats);
-		if (!ndev->tstats) {
-			free_netdev(ndev);
-			of_node_put(port_np);
-			of_node_put(ge_np);
-			return -ENOMEM;
-		}
+		ndev->pcpu_stat_type = NETDEV_PCPU_STAT_TSTATS;
 		eth_hw_addr_random(ndev);
 		ndev->netdev_ops = &nnp_netdev_ops;
 		ndev->ethtool_ops = &nnp_ethtool_ops;
@@ -3734,12 +3722,14 @@ static void nnp_unregister_ge_ports(struct nnp_priv *priv)
 
 	for (i = priv->ge_port_count; i > 0U; --i) {
 		struct nnp_ge_subport *gp = &priv->ge_ports[i - 1U];
+		struct net_device *ndev = gp->ndev;
 
-		if (gp->active && gp->ndev) {
-			unregister_netdev(gp->ndev);
-			free_netdev(gp->ndev);
+		gp->active = false;
+		if (ndev) {
+			unregister_netdev(ndev);
 			gp->ndev = NULL;
-			gp->active = false;
+			gp->phydev = NULL;
+			free_netdev(ndev);
 		}
 		of_node_put(gp->phy_np);
 		gp->phy_np = NULL;
@@ -3761,12 +3751,7 @@ static struct net_device *nnp_alloc_companion_ndev(struct nnp_priv *priv,
 		return ERR_PTR(-ENOMEM);
 	SET_NETDEV_DEV(ndev, priv->dev);
 	strscpy(ndev->name, name, IFNAMSIZ);
-	ndev->tstats = devm_netdev_alloc_pcpu_stats(priv->dev,
-						    struct pcpu_sw_netstats);
-	if (!ndev->tstats) {
-		free_netdev(ndev);
-		return ERR_PTR(-ENOMEM);
-	}
+	ndev->pcpu_stat_type = NETDEV_PCPU_STAT_TSTATS;
 	if (copy_primary_mac && priv->primary_ndev)
 		eth_hw_addr_set(ndev, priv->primary_ndev->dev_addr);
 	else
@@ -7022,6 +7007,7 @@ static int nnp_plat_probe(struct platform_device *pdev)
 	const char *def_fw;
 	const char *label = NULL;
 	u32 prop_hw_port = 5U, prop_xmac = 0U, i;
+	bool primary_registered = false;
 	int ret;
 
 	vpriv = devm_kzalloc(dev, sizeof(*vpriv), GFP_KERNEL);
@@ -7279,12 +7265,7 @@ static int nnp_plat_probe(struct platform_device *pdev)
 	if (!of_property_read_string(dev->of_node, "label", &label) &&
 	    label && label[0] && dev_valid_name(label))
 		strscpy(ndev->name, label, IFNAMSIZ);
-	ndev->tstats = devm_netdev_alloc_pcpu_stats(dev,
-						    struct pcpu_sw_netstats);
-	if (!ndev->tstats) {
-		ret = -ENOMEM;
-		goto err_free_ndev;
-	}
+	ndev->pcpu_stat_type = NETDEV_PCPU_STAT_TSTATS;
 	if (of_get_ethdev_address(dev->of_node, ndev))
 		eth_hw_addr_random(ndev);
 	ndev->netdev_ops = &nnp_netdev_ops;
@@ -7380,16 +7361,6 @@ static int nnp_plat_probe(struct platform_device *pdev)
 				(num_online_cpus() > 1 ? 1 : 0),
 				dev_to_node(dev))));
 	}
-	{
-		unsigned long irq_flags;
-
-		spin_lock_irqsave(&priv->irq_lock, irq_flags);
-		priv->idm_int_mask &= ~NNP_IDM_RX_IRQ_MASK;
-		writel(priv->idm_int_mask,
-		       priv->nppt_base + NNP_IDM_BASE + 0x0040U);
-		spin_unlock_irqrestore(&priv->irq_lock, irq_flags);
-	}
-
 	/* FG-092: Initialize `v2_ft` BEFORE `register_netdev`! */
 	ret = nnp_flow_offload_init(vpriv, hw_flow_offload);
 	if (ret)
@@ -7398,6 +7369,7 @@ static int nnp_plat_probe(struct platform_device *pdev)
 	ret = register_netdev(ndev);
 	if (ret)
 		goto err_idm_irq;
+	primary_registered = true;
 	if (priv->combo_capable) {
 		if (sysfs_create_group(&ndev->dev.kobj,
 				       &nnp_combo_attr_group) == 0)
@@ -7424,6 +7396,17 @@ static int nnp_plat_probe(struct platform_device *pdev)
 	ret = nnp_register_tap_netdev(priv);
 	if (ret)
 		dev_warn(dev, "nnp-tap0 mirror netdev skipped: %d\n", ret);
+
+	/* Unmask IDM RX IRQs only after all netdevs have allocated `tstats`. */
+	{
+		unsigned long irq_flags;
+
+		spin_lock_irqsave(&priv->irq_lock, irq_flags);
+		priv->idm_int_mask &= ~NNP_IDM_RX_IRQ_MASK;
+		writel(priv->idm_int_mask,
+		       priv->nppt_base + NNP_IDM_BASE + 0x0040U);
+		spin_unlock_irqrestore(&priv->irq_lock, irq_flags);
+	}
 
 	spin_lock_init(&vpriv->fttr_fdb_lock);
 	vpriv->fttr_hairpin_en = true;
@@ -7515,13 +7498,7 @@ static int nnp_plat_probe(struct platform_device *pdev)
 	return 0;
 
 err_unreg_primary:
-	nnp_unregister_companion_ports(priv);
-	nnp_unregister_ge_ports(priv);
-	if (priv->combo_sysfs_created) {
-		sysfs_remove_group(&ndev->dev.kobj, &nnp_combo_attr_group);
-		priv->combo_sysfs_created = false;
-	}
-	unregister_netdev(ndev);
+	/* Stop IDM IRQs and NAPI before unregister_netdev frees `tstats`. */
 err_idm_irq:
 	writel(0x07ffffffU, priv->nppt_base + NNP_IDM_BASE + 0x0040U);
 	if (vpriv->idm_irq > 0) {
@@ -7552,6 +7529,16 @@ err_napi:
 	}
 	napi_disable(&priv->napi);
 	netif_napi_del(&priv->napi);
+	if (primary_registered) {
+		nnp_unregister_companion_ports(priv);
+		nnp_unregister_ge_ports(priv);
+		if (priv->combo_sysfs_created) {
+			sysfs_remove_group(&ndev->dev.kobj,
+					   &nnp_combo_attr_group);
+			priv->combo_sysfs_created = false;
+		}
+		unregister_netdev(ndev);
+	}
 	nnp_comp_xmac_remove_cleanup(priv);
 	nnp_xmac_remove_cleanup(priv);
 err_free_ndev:
@@ -7648,19 +7635,7 @@ static void nnp_remove(struct platform_device *pdev)
 	debugfs_remove_recursive(priv->dbg_dir);
 	priv->dbg_dir = NULL;
 #endif
-	if (tap)
-		unregister_netdev(tap);
-	nnp_pon_depopulate_child(priv);
-	nnp_unregister_companion_ports(priv);
-	nnp_unregister_ge_ports(priv);
-	if (priv->combo_sysfs_created && priv->primary_ndev) {
-		sysfs_remove_group(&priv->primary_ndev->dev.kobj,
-				   &nnp_combo_attr_group);
-		priv->combo_sysfs_created = false;
-	}
-	if (priv->primary_ndev)
-		unregister_netdev(priv->primary_ndev);
-
+	/* Stop IDM IRQs and NAPI before unregister_netdev frees `tstats`. */
 	writel(0x07ffffffU, priv->nppt_base + NNP_IDM_BASE + 0x0040U);
 	if (vpriv->idm_irq > 0) {
 		irq_update_affinity_hint(vpriv->idm_irq, NULL);
@@ -7687,6 +7662,19 @@ static void nnp_remove(struct platform_device *pdev)
 	}
 	napi_disable(&priv->napi);
 	netif_napi_del(&priv->napi);
+
+	if (tap)
+		unregister_netdev(tap);
+	nnp_pon_depopulate_child(priv);
+	nnp_unregister_companion_ports(priv);
+	nnp_unregister_ge_ports(priv);
+	if (priv->combo_sysfs_created && priv->primary_ndev) {
+		sysfs_remove_group(&priv->primary_ndev->dev.kobj,
+				   &nnp_combo_attr_group);
+		priv->combo_sysfs_created = false;
+	}
+	if (priv->primary_ndev)
+		unregister_netdev(priv->primary_ndev);
 
 	mutex_lock(&priv->datapath_lock);
 	nnp_drv_shutdown(vpriv->v2_drv);
