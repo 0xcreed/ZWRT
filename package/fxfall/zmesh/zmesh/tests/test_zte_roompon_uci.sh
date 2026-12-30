@@ -5,7 +5,7 @@
 # roompon-conf.json, and what start and reload do.
 # Usage: test_zte_roompon_uci.sh <path to uci>   (python3 checks the JSON)
 set -u
-UCI_BIN=${1:-uci}
+UCI_BIN=$(command -v "${1:-uci}") || { echo "uci not found: $0 <path to uci>" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 INIT=$HERE/../files/zmeshd.init
 T=$(mktemp -d)
