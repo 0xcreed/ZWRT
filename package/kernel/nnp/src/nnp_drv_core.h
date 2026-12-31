@@ -9,7 +9,7 @@
  *   2. `SDT0` ERAM `word0[23:0]` Transactional Atomic `feature_mask` Hot-Switch (`word1..3`
  *      preserved + reverse-word `0x48024 + 4*(3-i)` SMMU0 readback check + multi-port
  *      dry-run precheck & `-EIO` reverse rollback, 0 IRAM writes, 0 drops);
- *   3. Single-Source `nnp_gen_hw_abi.h` Zero-Drift Schema & Provenance Lock;
+ *   3. Single-Source `nnp_abi.h` Zero-Drift Schema & Provenance Lock;
  *   4. Strict 3-Subsystem Isolation (`nnp_pon_ctx`, `nnp_flow_offload` + M3 Dual-Stack /
  *      ACL / DDoS / SQM / 344.064 MHz PLCR, `nnp_netdev`).
  *

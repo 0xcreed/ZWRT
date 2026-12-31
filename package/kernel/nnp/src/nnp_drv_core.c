@@ -892,7 +892,7 @@ static int drv_sdt0_update_w2_bits(struct nnp_driver *drv, uint8_t hw_port,
 	    (uint32_t)hw_port >= drv->manifest.hdr.sdt0_eram_depth ||
 	    !drv->sdt0_mgr.seeded[hw_port])
 		return -EINVAL;
-	if (drv->manifest.hdr.abi_minor < NNP_ABI_MINOR_XLATE)
+	if (drv->manifest.hdr.abi_minor != NNP_ABI_MINOR)
 		return -EOPNOTSUPP;
 
 	old_w2 = drv_le32(&drv->sdt0_mgr.rows[hw_port][8]);
@@ -3182,7 +3182,6 @@ static bool drv_sim_s2_l2_or_woe(const struct nnp_driver *drv,
 	*out_dst_iso_grp = 0U;
 
 	if (is_mcast && !is_bcast &&
-	    drv->manifest.hdr.abi_minor >= NNP_ABI_MINOR_NNP &&
 	    drv_is_linklocal_ctrl_mcast(pkt)) {
 		*io_r28 = (*io_r28 & ~(3U << 18)) |
 			  ((uint32_t)NNP_ACT_PUNT_CPU << 18);
@@ -3285,8 +3284,7 @@ static bool drv_sim_s2_l2_or_woe(const struct nnp_driver *drv,
 		}
 	}
 
-	if (is_mcast && !is_bcast &&
-	    drv->manifest.hdr.abi_minor >= NNP_ABI_MINOR_NNP) {
+	if (is_mcast && !is_bcast) {
 		*io_r28 = (*io_r28 & ~(3U << 18)) |
 			  ((uint32_t)NNP_ACT_PUNT_CPU << 18);
 		*io_r29 = (*io_r29 & ~(0x01ffU << 12)) |
@@ -3403,7 +3401,7 @@ int nnp_drv_sim_fastpath_eval(const struct nnp_driver *drv,
 		return -EINVAL;
 
 	memset(out, 0, sizeof(*out));
-	is_nnp = (drv->manifest.hdr.abi_minor >= NNP_ABI_MINOR_NNP);
+	is_nnp = true;
 
 	/* Stage S0: Single CSE `SDT 0` ERAM lookup (`eram_lookups = 1`) */
 	sdt0_row = drv->sdt0_mgr.rows[pkt->in_port6];

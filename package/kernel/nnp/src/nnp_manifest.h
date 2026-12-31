@@ -24,15 +24,11 @@
 #include <string.h>
 #endif
 
-#include "nnp_gen_hw_abi.h"
-#include "nnp_base_hw_abi.h"
-#include "nnp_xlate_hw_abi.h"
+#include "nnp_abi.h"
 
 #define NNP_MANIFEST_MAGIC_LE       0x32564e4eU /* "NNV2" Little-Endian */
 #define NNP_ABI_MAJOR               2U
-#define NNP_ABI_MINOR               1U
-#define NNP_ABI_MINOR_NNP         2U
-#define NNP_ABI_MINOR_XLATE         4U
+#define NNP_ABI_MINOR               4U
 
 #define NNP_TLV_FLAG_CRITICAL       (1U << 0)
 #define NNP_TLV_LOGICAL_TABLES      0x0301U
@@ -116,7 +112,7 @@ struct nnp_logical_table_entry {
 	uint8_t  zcam_cell_mask5;    /* +0x07: 1..0x1f for ZCAM; 0 for ERAM/PLCR */
 	uint32_t base_blk_or_cap;    /* +0x08: ERAM/PLCR base_blk or ZCAM max_entries_cap */
 	uint32_t depth_entries;      /* +0x0c: ERAM/PLCR depth or ZCAM 256 */
-	uint64_t c11_abi_hash64;     /* +0x10: Single-source nnp_gen_hw_abi.h lock */
+	uint64_t c11_abi_hash64;     /* +0x10: Single-source nnp_abi.h lock */
 	uint32_t table_flags;        /* +0x18 */
 	uint32_t reserved32;         /* +0x1c: MUST be 0 */
 };

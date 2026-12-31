@@ -35,7 +35,6 @@
 
 #include "nnp_kmod.h"
 #include "nnp_pon_hw.h"
-#include "nnp_base_hw_abi.h"
 #include "nnp_ext_api.h"
 #include "nnp_uapi.h"
 #include "nnp_ext_internal.h"

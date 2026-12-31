@@ -466,64 +466,8 @@ v2_check_canonical_table_abi(const struct nnp_logical_table_entry *te,
 {
 	unsigned int i;
 
-	if (abi_minor == NNP_ABI_MINOR_XLATE) {
-		for (i = 0U; i < NNP_XLATE_CANONICAL_TABLE_COUNT; ++i) {
-			const struct nnp_xlate_abi_table_spec *sp =
-				&NNP_XLATE_CANONICAL_TABLES[i];
-
-			if (sp->logical_table_id != te->logical_table_id)
-				continue;
-			if (sp->hw_sdt_no != te->hw_sdt_no ||
-			    sp->storage_type != te->storage_type ||
-			    sp->key_bytes != te->key_bytes ||
-			    sp->row_bytes != te->row_bytes ||
-			    sp->c11_abi_hash64 != te->c11_abi_hash64)
-				return -EILSEQ;
-			if (te->storage_type == NNP_STORAGE_ZCAM_HASH) {
-				uint32_t exp_cap = is_132 ?
-					sp->base_or_cap_132 :
-					sp->base_or_cap_133;
-
-				if (te->base_blk_or_cap != exp_cap)
-					return -EILSEQ;
-			} else if (te->storage_type == NNP_STORAGE_SE_PLCR) {
-				uint32_t exp_base = is_132 ?
-					NNP_PLCR_BASE_BLK_132 :
-					NNP_PLCR_BASE_BLK_133;
-
-				if (te->base_blk_or_cap != exp_base)
-					return -EILSEQ;
-			}
-			return 0;
-		}
-		return -EILSEQ;
-	}
-
-	if (abi_minor >= NNP_ABI_MINOR_NNP) {
-		for (i = 0U; i < NNP_NNP_CANONICAL_TABLE_COUNT; ++i) {
-			const struct nnp_nnp_abi_table_spec *sp =
-				&NNP_NNP_CANONICAL_TABLES[i];
-
-			if (sp->logical_table_id != te->logical_table_id)
-				continue;
-			if (sp->hw_sdt_no != te->hw_sdt_no ||
-			    sp->storage_type != te->storage_type ||
-			    sp->key_bytes != te->key_bytes ||
-			    sp->row_bytes != te->row_bytes ||
-			    sp->c11_abi_hash64 != te->c11_abi_hash64)
-				return -EILSEQ;
-			if (te->storage_type == NNP_STORAGE_SE_PLCR) {
-				uint32_t exp_base = is_132 ?
-					sp->base_or_cap_132 :
-					sp->base_or_cap_133;
-
-				if (te->base_blk_or_cap != exp_base)
-					return -EILSEQ;
-			}
-			return 0;
-		}
-		return -EILSEQ;
-	}
+	if (abi_minor != NNP_ABI_MINOR)
+		return -EPROTONOSUPPORT;
 
 	for (i = 0U; i < NNP_CANONICAL_TABLE_COUNT; ++i) {
 		const struct nnp_abi_table_spec *sp = &NNP_CANONICAL_TABLES[i];
@@ -536,7 +480,13 @@ v2_check_canonical_table_abi(const struct nnp_logical_table_entry *te,
 		    sp->row_bytes != te->row_bytes ||
 		    sp->c11_abi_hash64 != te->c11_abi_hash64)
 			return -EILSEQ;
-		if (te->storage_type == NNP_STORAGE_SE_PLCR) {
+		if (te->storage_type == NNP_STORAGE_ZCAM_HASH) {
+			uint32_t exp_cap = is_132 ? sp->base_or_cap_132 :
+						    sp->base_or_cap_133;
+
+			if (te->base_blk_or_cap != exp_cap)
+				return -EILSEQ;
+		} else if (te->storage_type == NNP_STORAGE_SE_PLCR) {
 			uint32_t exp_base = is_132 ? sp->base_or_cap_132 :
 						     sp->base_or_cap_133;
 
@@ -784,7 +734,8 @@ int nnp_parse_pipeline_manifest(const uint8_t *buf, size_t buf_len,
 		return -ENOEXEC;
 	if (calc_crc != out->hdr.header_crc32)
 		return -EBADMSG;
-	if (out->hdr.abi_major != NNP_ABI_MAJOR)
+	if (out->hdr.abi_major != NNP_ABI_MAJOR ||
+	    out->hdr.abi_minor != NNP_ABI_MINOR)
 		return -EPROTONOSUPPORT;
 	if (out->hdr.chip_id != NNP_CHIP_ZX279133 &&
 	    out->hdr.chip_id != NNP_CHIP_ZX279132)
@@ -828,15 +779,9 @@ int nnp_parse_pipeline_manifest(const uint8_t *buf, size_t buf_len,
 		return -EINVAL;
 	}
 
-	{
-		uint8_t max_eram =
-			(out->hdr.abi_minor == NNP_ABI_MINOR_XLATE) ? 1U :
-			((out->hdr.abi_minor >= NNP_ABI_MINOR_NNP) ? 2U : 1U);
-
-		if (out->hdr.max_fastpath_eram_lookups > max_eram ||
-		    out->hdr.max_fastpath_zcam_lookups > 2U)
-			return -EINVAL;
-	}
+	if (out->hdr.max_fastpath_eram_lookups > 1U ||
+	    out->hdr.max_fastpath_zcam_lookups > 2U)
+		return -EINVAL;
 
 	if ((out->hdr.supported_feature_mask & ~NNP_FEAT_ALL_12_MASK) != 0U ||
 	    (out->hdr.supported_feature_mask & NNP_FEAT_INGRESS_PARSE) == 0U ||
@@ -961,18 +906,12 @@ v2_parse_manifest_tlvs(const uint8_t *buf, size_t buf_len, bool is_132,
 				return -EINVAL;
 		} else if (tlv_type == NNP_TLV_BUILD_PROVENANCE) {
 			const uint8_t *body = &buf[off + 8U];
-			const uint8_t *exp_sha =
-				(out->hdr.abi_minor == NNP_ABI_MINOR_XLATE) ?
-				NNP_XLATE_C11_ABI_HEADER_SHA256 :
-				((out->hdr.abi_minor >= NNP_ABI_MINOR_NNP) ?
-				 NNP_NNP_C11_ABI_HEADER_SHA256 :
-				 NNP_C11_ABI_HEADER_SHA256);
 
 			if (saw_prov || tlv_len < 32U)
 				return -EINVAL;
 			saw_prov = true;
 			if (verify_canonical_abi &&
-			    memcmp(body, exp_sha, 32U) != 0)
+			    memcmp(body, NNP_C11_ABI_HEADER_SHA256, 32U) != 0)
 				return -EILSEQ;
 			out->provenance_verified = true;
 		} else if (tlv_type == NNP_TLV_FEATURE_GATE_PCS) {
