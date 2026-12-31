@@ -25,10 +25,11 @@
 #endif
 
 #include "nnp_abi.h"
+#include "nnp_fw_hal.h"
 
-#define NNP_MANIFEST_MAGIC_LE       0x32564e4eU /* "NNV2" Little-Endian */
-#define NNP_ABI_MAJOR               2U
-#define NNP_ABI_MINOR               4U
+#define NNP_MANIFEST_MAGIC_LE       NNP_FW_MANIFEST_MAGIC_LE /* "NNV2" Little-Endian */
+#define NNP_ABI_MAJOR               NNP_FW_ABI_MAJOR
+#define NNP_ABI_MINOR               NNP_FW_ABI_MINOR
 
 #define NNP_TLV_FLAG_CRITICAL       (1U << 0)
 #define NNP_TLV_LOGICAL_TABLES      0x0301U
@@ -160,6 +161,8 @@ struct nnp_parsed_manifest {
 	uint32_t total_zcam_quota;
 	bool     has_se_plcr_sdt26;
 	bool     provenance_verified;
+	bool     has_abi_spec_hash64;
+	uint64_t abi_spec_hash64;
 	uint32_t unknown_noncrit_tlvs;
 	struct nnp_probe_expect_info probe_info;
 	struct nnp_ext_hooks_info ext_hooks;

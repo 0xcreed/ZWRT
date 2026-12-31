@@ -665,26 +665,27 @@ static int nnp_napi_poll_group(struct nnp_priv *priv,
 						/* Intercept in-kernel `PROBE-08` `Q5` punt */
 						if (unlikely(nnp_try_capture_probe_punt(
 								     vpriv, (u8)q,
-								     (u16)(w1 & 0x3fffU), m3)))
+								     (u16)nnp_fw_idm_desc_len(w1),
+								     m3)))
 							goto repost_rx_buf;
 
-						/* Intercept WOE raw 802.11 (`WRXE` 0x57525845) & ZX132/ZX133 Q16..23 Reorder / 0x62 / 0x63 / Q15 13B / vport 49..54 RX punts */
+						/* Intercept WOE raw 802.11 (`WRXE` 0x57525845) & Q16..23 Reorder / WED traps / vport 49..54 RX punts */
 						if (unlikely(m3 == 0x57525845U ||
 							     (!rx_info.is_woe_ba_warmup &&
 							      ((priv->is_zx279132 &&
-								(((w1 >> 16) & 0x3fU) == 49U ||
-								 ((w1 >> 16) & 0x3fU) == 50U)) ||
+								(nnp_fw_idm_desc_src_port(w1) == NNP_FW_WOE_VPORT_2G4 ||
+								 nnp_fw_idm_desc_src_port(w1) == NNP_FW_WOE_VPORT_5G)) ||
 							       (nnp_wifi_rx_punt_active(vpriv) &&
 								(is_reo_trap ||
 								 q >= 16U ||
-								 (q == 11U &&
-								  (((w1 >> 16) & 0x3fU) >= 16U) &&
-								  (trap_type == 0x62U ||
-								   trap_type == 0x63U)) ||
-								 (((w1 >> 16) & 0x3fU) >= 49U &&
-								  ((w1 >> 16) & 0x3fU) <= 54U))))))) {
-							u16 rlen = (u16)(w1 & 0x3fffU);
-							u8 hw_port = (u8)((w1 >> 16) & 0x3fU);
+								 (q == NNP_FW_WED_TRAP_IDM_Q &&
+								  (nnp_fw_idm_desc_src_port(w1) >= NNP_FW_WIFI_132_RX_VPORT_BASE) &&
+								  (trap_type == NNP_FW_WED_TRAP_RX ||
+								   trap_type == NNP_FW_WED_TRAP_COMP)) ||
+								 (nnp_fw_idm_desc_src_port(w1) >= NNP_FW_WOE_VPORT_2G4 &&
+								  nnp_fw_idm_desc_src_port(w1) <= 54U))))))) {
+							u16 rlen = (u16)nnp_fw_idm_desc_len(w1);
+							u8 hw_port = nnp_fw_idm_desc_src_port(w1);
 
 							if (rlen >= 12U &&
 							    rlen <= NNP_RX_BUF_BYTES) {
@@ -4610,11 +4611,16 @@ static int nnp_dbg_status_show(struct seq_file *m, void *unused)
 		if (!woe_cnt && wa_en)
 			woe_cnt = wa_peers ? wa_peers : 1U;
 		seq_printf(m,
-			   "fw_loaded=%u hw_ready=%u probe_mode=%u path=%s toggles=%u acl=%u ddos=%u sqm=%u plcr=%u l2=%u ppp=%u vxlan=%u tap=%u woe=%u fakeip=%u rx_ok=%llu tx_ok=%llu omci_rx=%llu omci_tx=%llu\n",
+			   "fw_loaded=%u hw_ready=%u probe_mode=%u path=%s abi=%u.%u spec_hash64=0x%016llx toggles=%u acl=%u ddos=%u sqm=%u plcr=%u l2=%u ppp=%u vxlan=%u tap=%u woe=%u fakeip=%u rx_ok=%llu tx_ok=%llu omci_rx=%llu omci_tx=%llu\n",
 			   vpriv->v2_drv->fw_loaded ? 1U : 0U,
 			   priv->hw_ready ? 1U : 0U,
 			   vpriv->v2_drv->is_probe_mode ? 1U : 0U,
 			   vpriv->active_fw_path[0] ? vpriv->active_fw_path : "<none>",
+			   vpriv->v2_drv->manifest.hdr.abi_major,
+			   vpriv->v2_drv->manifest.hdr.abi_minor,
+			   vpriv->v2_drv->manifest.has_abi_spec_hash64 ?
+				(unsigned long long)vpriv->v2_drv->manifest.abi_spec_hash64 :
+				0ULL,
 			   vpriv->v2_drv->sdt0_toggle_commits,
 			   vpriv->v2_drv->acl_rules_installed,
 			   vpriv->v2_drv->ddos_reasons_configured,

@@ -228,15 +228,14 @@ int nnp_validate_se_plcr_sdt26(bool is_zx279132, uint8_t hw_sdt_no,
 				  uint8_t zcam_tid5, uint8_t zcam_cell_mask5,
 				  uint32_t base_blk, uint32_t depth)
 {
-	uint32_t exp_base = is_zx279132 ? NNP_PLCR_BASE_BLK_132 :
-					  NNP_PLCR_BASE_BLK_133;
+	uint32_t exp_base = nnp_fw_sdt26_base_blk(is_zx279132);
 
-	if (hw_sdt_no != NNP_PLCR_SDT_NO)
+	if (hw_sdt_no != NNP_FW_SDT_NO_PLCR_RTLMT)
 		return -EINVAL;
 	if (key_bytes != 4U || row_bytes != 16U ||
 	    zcam_tid5 != NNP_ZCAM_TID_NONE || zcam_cell_mask5 != 0U)
 		return -EINVAL;
-	if (base_blk != exp_base || depth == 0U || depth > NNP_PLCR_MAX_DEPTH)
+	if (base_blk != exp_base || depth == 0U || depth > NNP_FW_SDT26_DEPTH)
 		return -ERANGE;
 	return 0;
 }
@@ -466,7 +465,7 @@ v2_check_canonical_table_abi(const struct nnp_logical_table_entry *te,
 {
 	unsigned int i;
 
-	if (abi_minor != NNP_ABI_MINOR)
+	if (!nnp_fw_manifest_ver_is_abi24(NNP_FW_ABI_MAJOR, abi_minor))
 		return -EPROTONOSUPPORT;
 
 	for (i = 0U; i < NNP_CANONICAL_TABLE_COUNT; ++i) {
@@ -734,8 +733,8 @@ int nnp_parse_pipeline_manifest(const uint8_t *buf, size_t buf_len,
 		return -ENOEXEC;
 	if (calc_crc != out->hdr.header_crc32)
 		return -EBADMSG;
-	if (out->hdr.abi_major != NNP_ABI_MAJOR ||
-	    out->hdr.abi_minor != NNP_ABI_MINOR)
+	if (!nnp_fw_manifest_ver_is_abi24(out->hdr.abi_major,
+					  out->hdr.abi_minor))
 		return -EPROTONOSUPPORT;
 	if (out->hdr.chip_id != NNP_CHIP_ZX279133 &&
 	    out->hdr.chip_id != NNP_CHIP_ZX279132)
@@ -975,6 +974,20 @@ v2_parse_manifest_tlvs(const uint8_t *buf, size_t buf_len, bool is_132,
 			    out->ext_hooks.ext_pool_end_pc > NNP_EXT_POOL_END_PC)
 				return -EINVAL;
 			out->ext_hooks.present = true;
+		} else if (tlv_type == NNP_FW_TLV_ABI_SPEC_HASH64) {
+			const uint8_t *body = &buf[off + 8U];
+			uint64_t spec_h64;
+
+			if (out->has_abi_spec_hash64 ||
+			    (tlv_flags & NNP_TLV_FLAG_CRITICAL) != 0U ||
+			    tlv_len != NNP_FW_TLV_ABI_SPEC_HASH64_LEN)
+				return -EINVAL;
+			spec_h64 = (uint64_t)v2_get_le32(&body[0]) |
+				   ((uint64_t)v2_get_le32(&body[4]) << 32);
+			if (spec_h64 == 0ULL)
+				return -EINVAL;
+			out->has_abi_spec_hash64 = true;
+			out->abi_spec_hash64 = spec_h64;
 		} else {
 			if ((tlv_flags & NNP_TLV_FLAG_CRITICAL) != 0U)
 				return -EOPNOTSUPP;
