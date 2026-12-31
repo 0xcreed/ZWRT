@@ -3898,10 +3898,84 @@ static bool nnp_is_internal_ge_phy(const struct phy_device *phydev)
 	       oui != 0x67c9dc00U && oui != 0x01410c00U && oui != 0x03a2a400U;
 }
 
+static void nnp_companion_pace_work_fn(struct work_struct *work)
+{
+	struct nnp_priv *priv =
+		container_of(work, struct nnp_priv, companion_pace_work);
+	struct net_device *fdev, *mdev;
+	u8 ssch_port;
+	bool link, fttr_active;
+	int speed;
+	u32 rate_kbps = 0U, cap_raw = 0U;
+
+	if (!priv->companion_port || priv->comp_own_xmac || !priv->hw_ready)
+		return;
+	if (priv->primary_hw_port < NNP_TM_UNI_HW_PORT_MIN ||
+	    priv->primary_hw_port > NNP_TM_UNI_HW_PORT_MAX)
+		return;
+
+	ssch_port = (u8)(priv->primary_hw_port - 1U);
+	mutex_lock(&priv->datapath_lock);
+	if (priv->ssch_port_user_override[ssch_port]) {
+		mutex_unlock(&priv->datapath_lock);
+		return;
+	}
+
+	fdev = READ_ONCE(priv->companion_fttr_ndev);
+	mdev = READ_ONCE(priv->companion_miniolt_ndev);
+	fttr_active = (fdev && netif_running(fdev)) ||
+		      (mdev && netif_running(mdev));
+	link = READ_ONCE(priv->companion_lan_link);
+	speed = READ_ONCE(priv->companion_lan_speed);
+
+	/*
+	 * Pace the 10GBASE-R companion trunk to match the negotiated external
+	 * RJ45 link rate with a compact burst bucket so hardware-offload bursts
+	 * do not overrun the companion bridge's 10G->2.5G/1G/100M egress FIFO.
+	 * Release the shaper automatically whenever FTTR/mini-OLT is active.
+	 */
+	if (!fttr_active && link && speed > 0 && speed < SPEED_10000) {
+		switch (speed) {
+		case SPEED_2500:
+			rate_kbps = 2480000U;
+			cap_raw = 16384U;
+			break;
+		case SPEED_1000:
+			rate_kbps = 990000U;
+			cap_raw = 16384U;
+			break;
+		case SPEED_100:
+			rate_kbps = 99000U;
+			cap_raw = 8192U;
+			break;
+		default:
+			rate_kbps = 9900U;
+			cap_raw = 4096U;
+			break;
+		}
+	}
+
+	if (rate_kbps != priv->ssch_port_rate_kbps[ssch_port] ||
+	    cap_raw != priv->ssch_port_cap_raw[ssch_port])
+		(void)nnp_tm_configure_port_shaper_cap_locked(
+			priv, priv->primary_hw_port, rate_kbps, cap_raw);
+	mutex_unlock(&priv->datapath_lock);
+}
+
 static void nnp_companion_lan_adjust_link(struct net_device *ndev)
 {
-	if (ndev->phydev)
-		phy_print_status(ndev->phydev);
+	struct nnp_netdev_priv *np = netdev_priv(ndev);
+	struct nnp_priv *priv = np->core;
+	struct phy_device *phydev = ndev->phydev;
+
+	if (!phydev)
+		return;
+	phy_print_status(phydev);
+	if (priv->companion_port && !priv->comp_own_xmac) {
+		WRITE_ONCE(priv->companion_lan_link, !!phydev->link);
+		WRITE_ONCE(priv->companion_lan_speed, phydev->speed);
+		schedule_work(&priv->companion_pace_work);
+	}
 }
 
 static int nnp_netdev_open(struct net_device *ndev)
@@ -3957,6 +4031,8 @@ static int nnp_netdev_open(struct net_device *ndev)
 				netif_carrier_on(ndev);
 		} else if (np->companion_tpid != 0U) {
 			netif_carrier_on(ndev);
+			if (priv->companion_port && !priv->comp_own_xmac)
+				schedule_work(&priv->companion_pace_work);
 		}
 	} else {
 		for (i = 0U; i < priv->ge_port_count; ++i) {
@@ -4010,6 +4086,15 @@ static int nnp_netdev_stop(struct net_device *ndev)
 			phy_stop(ndev->phydev);
 			phy_disconnect(ndev->phydev);
 			priv->companion_lan_phydev = NULL;
+		}
+		if (priv->companion_port && !priv->comp_own_xmac) {
+			if (np->companion_tpid == 0x0703U) {
+				WRITE_ONCE(priv->companion_lan_link, false);
+				WRITE_ONCE(priv->companion_lan_speed,
+					   SPEED_UNKNOWN);
+			}
+			if (np->companion_tpid != 0U)
+				schedule_work(&priv->companion_pace_work);
 		}
 		if (priv->xmac_open_refs > 0U && --priv->xmac_open_refs == 0U)
 			nnp_xmac_stop(priv);
@@ -7650,6 +7735,7 @@ static int nnp_plat_probe(struct platform_device *pdev)
 	mutex_init(&priv->xmac_lock);
 	mutex_init(&priv->datapath_lock);
 	mutex_init(&priv->np_ind_lock);
+	INIT_WORK(&priv->companion_pace_work, nnp_companion_pace_work_fn);
 	spin_lock_init(&priv->gate_lock);
 	spin_lock_init(&priv->tx_lock);
 	spin_lock_init(&priv->q0_tx_lock);
@@ -8109,6 +8195,7 @@ err_napi:
 		}
 		unregister_netdev(ndev);
 	}
+	cancel_work_sync(&priv->companion_pace_work);
 	nnp_comp_xmac_remove_cleanup(priv);
 	nnp_xmac_remove_cleanup(priv);
 err_free_ndev:
@@ -8246,6 +8333,7 @@ static void nnp_remove(struct platform_device *pdev)
 	}
 	if (priv->primary_ndev)
 		unregister_netdev(priv->primary_ndev);
+	cancel_work_sync(&priv->companion_pace_work);
 
 	mutex_lock(&priv->datapath_lock);
 	nnp_drv_shutdown(vpriv->v2_drv);
