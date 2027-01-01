@@ -931,10 +931,10 @@ function snrGrade(snr) {
 	if (snr === null || snr === undefined)
 		return { key: 'unknown', labelKey: 'Unknown', label: t('Unknown'), color: '#64748b' };
 	if (snr >= 35)
-		return { key: 'excellent', labelKey: 'Excellent', label: t('Excellent'), color: '#dc2626' };
+		return { key: 'excellent', labelKey: 'Excellent', label: t('Excellent'), color: '#16a34a' };
 	if (snr >= 20)
-		return { key: 'good', labelKey: 'Good', label: t('Good'), color: '#ea580c' };
-	return { key: 'poor', labelKey: 'Poor', label: t('Poor'), color: '#0d9488' };
+		return { key: 'good', labelKey: 'Good', label: t('Good'), color: '#d97706' };
+	return { key: 'poor', labelKey: 'Poor', label: t('Poor'), color: '#dc2626' };
 }
 
 var api = {

@@ -1688,8 +1688,23 @@ function renderFloorplanTopologySvg(nodes, onSelectNode, opts) {
 		svg.appendChild(defs);
 	}
 
+	function unprojectIso(m, sx, sy) {
+		var det = m.a * m.d - m.b * m.c;
+		if (!det)
+			return { x: sx, y: sy };
+		var rx = sx - m.e, ry = sy - m.f;
+		return {
+			x: (m.d * rx - m.c * ry) / det,
+			y: (-m.b * rx + m.a * ry) / det
+		};
+	}
+
 	function clampCenter(cx, cy, item) {
 		var hw = item.w / 2 + MARGIN, hh = item.h / 2 + MARGIN;
+		if (isoMode) {
+			hw = Math.min(hw, Math.max(16, W * 0.03));
+			hh = Math.min(hh, Math.max(16, H * 0.03));
+		}
 		return {
 			x: Math.min(W - hw, Math.max(hw, cx)),
 			y: Math.min(H - hh, Math.max(hh, cy))
@@ -2415,17 +2430,27 @@ function renderFloorplanTopologySvg(nodes, onSelectNode, opts) {
 				item.justDragged = true;
 				g.classList.add('is-dragging');
 				var cur = toSvg(clientX, clientY);
-				var clamped = clampCenter(startCx + (cur.x - start.x), startCy + (cur.y - start.y), item);
+				var sdx = cur.x - start.x, sdy = cur.y - start.y;
+				var pdx = sdx, pdy = sdy;
+				if (isoMode && isoM) {
+					var det = isoM.a * isoM.d - isoM.b * isoM.c;
+					if (det) {
+						pdx = (isoM.d * sdx - isoM.c * sdy) / det;
+						pdy = (-isoM.b * sdx + isoM.a * sdy) / det;
+					}
+				}
+				var clamped = clampCenter(startCx + pdx, startCy + pdy, item);
 				item.cx = clamped.x;
 				item.cy = clamped.y;
 				item.x = Math.round(item.cx - item.w / 2);
 				item.y = Math.round(item.cy - item.h / 2);
-				g.setAttribute('transform', 'translate(' + item.x + ',' + item.y + ')');
 				if (item.kind === 'router') {
 					layoutAutoClients(item);
 					item.childrenClients.forEach(function(ch) {
-						if (ch._g)
-							ch._g.setAttribute('transform', 'translate(' + ch.x + ',' + ch.y + ')');
+						if (!ch.fixed) {
+							ch._autoBaseCx = ch.cx;
+							ch._autoBaseCy = ch.cy;
+						}
 					});
 					updateRouterRoomText(item);
 				} else {
@@ -2438,6 +2463,10 @@ function renderFloorplanTopologySvg(nodes, onSelectNode, opts) {
 							clearMergeHint();
 					}
 				}
+				if (svg._zmeshSyncIso)
+					svg._zmeshSyncIso(item);
+				else
+					g.setAttribute('transform', 'translate(' + item.x + ',' + item.y + ')');
 				updateRoomHighlight(item);
 				edgeViews.forEach(function(e2) { e2.layout(); });
 			}
@@ -2508,10 +2537,30 @@ function renderFloorplanTopologySvg(nodes, onSelectNode, opts) {
 						updateRouterRoomText(item);
 					if (opts.onPlacementChanged)
 						opts.onPlacementChanged();
-					if (svg._zmeshPlaceRoomLabels)
-						svg._zmeshPlaceRoomLabels();
 					if (svg._zmeshSyncIso)
 						svg._zmeshSyncIso();
+					if (svg._zmeshPlaceRoomLabels)
+						svg._zmeshPlaceRoomLabels();
+					edgeViews.forEach(function(e2) { e2.layout(); });
+					window.setTimeout(function() { item.justDragged = false; }, 120);
+				} else if (moved) {
+					item.cx = startCx;
+					item.cy = startCy;
+					item.x = Math.round(item.cx - item.w / 2);
+					item.y = Math.round(item.cy - item.h / 2);
+					if (item.kind === 'router') {
+						layoutAutoClients(item);
+						item.childrenClients.forEach(function(ch) {
+							if (!ch.fixed) {
+								ch._autoBaseCx = ch.cx;
+								ch._autoBaseCy = ch.cy;
+							}
+						});
+						updateRouterRoomText(item);
+					}
+					if (svg._zmeshSyncIso)
+						svg._zmeshSyncIso();
+					edgeViews.forEach(function(e2) { e2.layout(); });
 					window.setTimeout(function() { item.justDragged = false; }, 120);
 				}
 			}
@@ -2885,19 +2934,136 @@ function renderFloorplanTopologySvg(nodes, onSelectNode, opts) {
 	}
 
 	svg.__fpLayoutSnapshot = { planId: plan.id, W: W, H: H, items: allItems };
-	function syncIsoPositions() {
-		if (!isoMode || !isoM)
+	var fpZoom = 1;
+	try {
+		var savedZ = Number(window.sessionStorage && window.sessionStorage.getItem('zmesh.fp.zoom.v1'));
+		if (isFinite(savedZ) && savedZ >= 0.8 && savedZ <= 2.4)
+			fpZoom = Math.round(savedZ * 100) / 100;
+	} catch (e) {}
+	svg._zmeshZoom = fpZoom;
+
+	function applyZoomStyle(z) {
+		if (!svg || !svg.style)
 			return;
+		if (z > 1.001) {
+			svg.style.width = Math.round(z * 100) + '%';
+			svg.style.maxWidth = 'none';
+		} else if (z < 0.999) {
+			svg.style.width = Math.round(z * 100) + '%';
+			svg.style.maxWidth = '100%';
+		} else {
+			svg.style.width = '';
+			svg.style.maxWidth = '';
+		}
+	}
+
+	function itemScreenScale(it, z) {
+		var base = (isoMode && isoM) ? (it.kind === 'router' ? 0.84 : 0.78) : 1;
+		return Math.round((base / (z || 1)) * 1000) / 1000;
+	}
+
+	function resolveScreenOverlaps(z, draggingItem) {
+		var placed = [];
+		var gap = 6 / (z || 1);
+		function rectFor(it, cx, cy) {
+			var sc = itemScreenScale(it, z);
+			var rw = (it.w || 120) * sc, rh = (it.h || 48) * sc;
+			var sp = (isoMode && isoM) ? floorplan.projectPoint(isoM, cx, cy) : { x: cx, y: cy };
+			return { x: sp.x - rw / 2, y: sp.y - rh / 2, w: rw, h: rh, cx: sp.x, cy: sp.y };
+		}
+		function overlapArea(a, b) {
+			var ox = Math.min(a.x + a.w + gap, b.x + b.w) - Math.max(a.x - gap, b.x);
+			var oy = Math.min(a.y + a.h + gap, b.y + b.h) - Math.max(a.y - gap, b.y);
+			return (ox > 0 && oy > 0) ? ox * oy : 0;
+		}
+		/* Anchor routers, manually placed items, and any actively dragged item first. */
+		nodeGroups.forEach(function(ng) {
+			var it = ng && ng.item;
+			if (!it || typeof it.cx !== 'number' || typeof it.cy !== 'number')
+				return;
+			if (it.kind === 'router' || it.fixed || it === draggingItem)
+				placed.push(rectFor(it, it.cx, it.cy));
+		});
+		var changed = false;
+		nodeGroups.forEach(function(ng) {
+			var it = ng && ng.item;
+			if (!it || typeof it.cx !== 'number' || typeof it.cy !== 'number')
+				return;
+			if (it.kind === 'router' || it.fixed || it === draggingItem)
+				return;
+			if (it._autoBaseCx == null) {
+				it._autoBaseCx = it.cx;
+				it._autoBaseCy = it.cy;
+			}
+			var baseCx = it._autoBaseCx, baseCy = it._autoBaseCy;
+			var sc = itemScreenScale(it, z);
+			var rw = (it.w || 120) * sc, rh = (it.h || 48) * sc;
+			var anchorSp = (isoMode && isoM) ? floorplan.projectPoint(isoM, baseCx, baseCy) : { x: baseCx, y: baseCy };
+			var r0 = { x: anchorSp.x - rw / 2, y: anchorSp.y - rh / 2, w: rw, h: rh };
+			var hit0 = 0;
+			for (var pi = 0; pi < placed.length; pi++) hit0 += overlapArea(r0, placed[pi]);
+			var bestCx = baseCx, bestCy = baseCy, bestRect = r0;
+			if (hit0 > 0) {
+				var bestCost = hit0 * 1000;
+				var stepX = Math.max(22, rw * 0.62), stepY = Math.max(18, rh * 0.78);
+				for (var ring = 1; ring <= 6 && bestCost > 0; ring++) {
+					var dirs = 12 + ring * 4;
+					for (var di = 0; di < dirs; di++) {
+						var ang = (Math.PI * 2 * di) / dirs;
+						var candSx = anchorSp.x + Math.cos(ang) * stepX * ring;
+						var candSy = anchorSp.y + Math.sin(ang) * stepY * ring;
+						if (candSx - rw / 2 < 8 || candSx + rw / 2 > W - 8 || candSy - rh / 2 < 8 || candSy + rh / 2 > H - 8)
+							continue;
+						var planPt = (isoMode && isoM) ? unprojectIso(isoM, candSx, candSy) : { x: candSx, y: candSy };
+						var clamped = clampCenter(planPt.x, planPt.y, it);
+						var cr = rectFor(it, clamped.x, clamped.y);
+						var ov = 0;
+						for (var pj = 0; pj < placed.length; pj++) ov += overlapArea(cr, placed[pj]);
+						var dist = Math.hypot(cr.cx - anchorSp.x, cr.cy - anchorSp.y);
+						var cost = ov * 1000 + dist;
+						if (cost < bestCost) {
+							bestCost = cost;
+							bestCx = clamped.x;
+							bestCy = clamped.y;
+							bestRect = cr;
+							if (ov === 0 && ring <= 2)
+								break;
+						}
+					}
+				}
+			}
+			if (Math.abs(it.cx - bestCx) > 0.2 || Math.abs(it.cy - bestCy) > 0.2) {
+				it.cx = bestCx;
+				it.cy = bestCy;
+				it.x = Math.round(it.cx - it.w / 2);
+				it.y = Math.round(it.cy - it.h / 2);
+				changed = true;
+			}
+			placed.push(bestRect);
+		});
+		return changed;
+	}
+
+	function syncIsoPositions(draggingItem) {
+		var z = svg._zmeshZoom || 1;
+		var layoutChanged = false;
+		if (!draggingItem)
+			layoutChanged = resolveScreenOverlaps(z, null);
 		nodeGroups.forEach(function(ng) {
 			var it = ng && ng.item, el = ng && ng.g;
 			if (!it || !el || typeof it.cx !== 'number' || typeof it.cy !== 'number')
 				return;
-			var sp = floorplan.projectPoint(isoM, it.cx, it.cy);
-			var scale = it.kind === 'router' ? 0.84 : 0.80;
+			var sp = (isoMode && isoM) ? floorplan.projectPoint(isoM, it.cx, it.cy) : { x: it.cx, y: it.cy };
+			var scale = itemScreenScale(it, z);
 			el.setAttribute('display', 'inline');
 			var w = (it.w || 120) * scale, h = (it.h || 48) * scale;
-			el.setAttribute('transform', 'translate(' + (Math.round((sp.x - w / 2) * 10) / 10) + ',' + (Math.round((sp.y - h / 2) * 10) / 10) + ') scale(' + scale + ')');
+			if (Math.abs(scale - 1) < 0.001)
+				el.setAttribute('transform', 'translate(' + (Math.round((sp.x - w / 2) * 10) / 10) + ',' + (Math.round((sp.y - h / 2) * 10) / 10) + ')');
+			else
+				el.setAttribute('transform', 'translate(' + (Math.round((sp.x - w / 2) * 10) / 10) + ',' + (Math.round((sp.y - h / 2) * 10) / 10) + ') scale(' + scale + ')');
 		});
+		if (layoutChanged)
+			edgeViews.forEach(function(e2) { e2.layout(); });
 	}
 	svg._zmeshSyncIso = syncIsoPositions;
 
@@ -2906,11 +3072,12 @@ function renderFloorplanTopologySvg(nodes, onSelectNode, opts) {
 		if (typeof labelLayer.setAttribute === 'function')
 			labelLayer.setAttribute('pointer-events', 'none');
 		var placeRoomLabels = function() {
+			var z = svg._zmeshZoom || 1;
 			var obstacles = [];
 			nodeGroups.forEach(function(ng) {
 				var it = ng && ng.item;
 				if (it && typeof it.cx === 'number' && typeof it.cy === 'number') {
-					var sc = (isoMode && isoM) ? (it.kind === 'router' ? 0.84 : 0.80) : 1;
+					var sc = itemScreenScale(it, z);
 					var ow = (it.w || 120) * sc, oh = (it.h || 48) * sc;
 					var center = (isoMode && isoM) ? floorplan.projectPoint(isoM, it.cx, it.cy) : { x: it.cx, y: it.cy };
 					obstacles.push({ x: center.x - ow / 2 - 3, y: center.y - oh / 2 - 3,
@@ -2962,10 +3129,33 @@ function renderFloorplanTopologySvg(nodes, onSelectNode, opts) {
 				g.setAttribute('transform', 'translate(' + (Math.round((bestX - ox0) * 10) / 10) + ' ' + (Math.round((bestY - oy0) * 10) / 10) + ')');
 			});
 		};
-		placeRoomLabels();
 		svg._zmeshPlaceRoomLabels = placeRoomLabels;
 	}
+	svg._zmeshSetZoom = function(nextZ) {
+		var nz = Math.max(0.8, Math.min(2.4, Math.round((Number(nextZ) || 1) * 100) / 100));
+		var prevZ = svg._zmeshZoom || 1;
+		var wrap = svg.parentNode;
+		var relX = 0.5, relY = 0.5;
+		if (wrap && wrap.scrollWidth > 0 && wrap.clientWidth > 0) {
+			relX = (wrap.scrollLeft + wrap.clientWidth / 2) / wrap.scrollWidth;
+			relY = (wrap.scrollTop + wrap.clientHeight / 2) / Math.max(1, wrap.scrollHeight);
+		}
+		svg._zmeshZoom = nz;
+		try { if (window.sessionStorage) window.sessionStorage.setItem('zmesh.fp.zoom.v1', String(nz)); } catch (e) {}
+		applyZoomStyle(nz);
+		syncIsoPositions();
+		if (svg._zmeshPlaceRoomLabels)
+			svg._zmeshPlaceRoomLabels();
+		if (wrap && nz !== prevZ && wrap.scrollWidth > wrap.clientWidth) {
+			wrap.scrollLeft = Math.max(0, Math.round(relX * wrap.scrollWidth - wrap.clientWidth / 2));
+			wrap.scrollTop = Math.max(0, Math.round(relY * wrap.scrollHeight - wrap.clientHeight / 2));
+		}
+		return nz;
+	};
+	applyZoomStyle(fpZoom);
 	syncIsoPositions();
+	if (svg._zmeshPlaceRoomLabels)
+		svg._zmeshPlaceRoomLabels();
 	return svg;
 }
 

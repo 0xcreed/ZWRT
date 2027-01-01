@@ -3355,3 +3355,12 @@ msgstr ""
 
 msgid "Could not save the floor plan: image is too large for router storage. Try a smaller image."
 msgstr ""
+
+msgid "Zoom out rooms (keep device size)"
+msgstr ""
+
+msgid "Reset room zoom"
+msgstr ""
+
+msgid "Zoom in rooms (keep device size)"
+msgstr ""

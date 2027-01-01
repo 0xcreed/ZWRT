@@ -1120,6 +1120,33 @@ body.dark .zmesh-modal {
 		linear-gradient(180deg, var(--zmesh-surface-alt), var(--zmesh-surface));
 	border-color: var(--zmesh-border);
 	padding: 16px;
+	overflow: auto;
+	-webkit-overflow-scrolling: touch;
+}
+
+.zmesh-fp-zoom-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 1px;
+	border: 1px solid var(--zmesh-border);
+	border-radius: 8px;
+	background: var(--zmesh-surface-alt);
+}
+
+.zmesh-fp-zoom-btn,
+.zmesh-fp-zoom-val {
+	border: none !important;
+	background: transparent !important;
+	min-width: 26px;
+	padding: 3px 6px !important;
+	line-height: 1.2;
+}
+
+.zmesh-fp-zoom-val {
+	min-width: 44px;
+	font-variant-numeric: tabular-nums;
+	font-weight: 600;
 }
 
 .zmesh-fp-svg {

@@ -39,13 +39,13 @@ var gradSeq = 0;
 var SAFE_ATTR = /^[a-zA-Z][a-zA-Z0-9:_-]*$/;
 var SAFE_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 
-/* Red = strongest, matching the familiar "hot spot" convention. */
+/* Green = strongest/excellent, yellow/amber = good, orange/red = weak/poor. */
 var STOPS = [
-	{ rssi: -42, rgb: [ 239, 68, 68 ] },
-	{ rssi: -50, rgb: [ 249, 115, 22 ] },
+	{ rssi: -42, rgb: [ 22, 163, 74 ] },
+	{ rssi: -50, rgb: [ 74, 222, 128 ] },
 	{ rssi: -58, rgb: [ 250, 204, 21 ] },
-	{ rssi: -68, rgb: [ 34, 197, 94 ] },
-	{ rssi: -80, rgb: [ 56, 189, 248 ] }
+	{ rssi: -68, rgb: [ 249, 115, 22 ] },
+	{ rssi: -80, rgb: [ 239, 68, 68 ] }
 ];
 
 function storage() {
@@ -360,10 +360,10 @@ function blindZoneRatio(plan, sources, thresholdDbm) {
 
 function gradeForRssi(rssi) {
 	if (rssi >= -50)
-		return { key: 'excellent', label: _('Excellent'), color: '#dc2626' };
+		return { key: 'excellent', label: _('Excellent'), color: '#16a34a' };
 	if (rssi >= -65)
-		return { key: 'good', label: _('Good'), color: '#ea580c' };
-	return { key: 'poor', label: _('Poor'), color: '#0d9488' };
+		return { key: 'good', label: _('Good'), color: '#d97706' };
+	return { key: 'poor', label: _('Poor'), color: '#dc2626' };
 }
 
 function rssiForRoom(plan, rm, sources, ppm, srcRoomIds, srcRooms) {
@@ -521,13 +521,14 @@ function buildLegend(W, H, gradId) {
 	 * collide on a fixed gradient id. */
 	gradId = gradId || ('zmeshFpCovScale' + (++gradSeq));
 	var defs = svgNode('defs', {});
-	/* Ramp runs from red (strongest, -42 dBm) on the left to blue (weakest,
+	/* Ramp runs from green (strongest, -42 dBm) on the left to red (weakest,
 	 * -80 dBm, matching STOPS) on the right. */
 	var grad = svgNode('linearGradient', { 'id': gradId, 'x1': '0%', 'y1': '0%', 'x2': '100%', 'y2': '0%' }, [
-		svgNode('stop', { 'offset': '0%', 'stop-color': '#ef4444' }),
-		svgNode('stop', { 'offset': '35%', 'stop-color': '#facc15' }),
-		svgNode('stop', { 'offset': '70%', 'stop-color': '#22c55e' }),
-		svgNode('stop', { 'offset': '100%', 'stop-color': '#38bdf8' })
+		svgNode('stop', { 'offset': '0%', 'stop-color': '#16a34a' }),
+		svgNode('stop', { 'offset': '32%', 'stop-color': '#4ade80' }),
+		svgNode('stop', { 'offset': '62%', 'stop-color': '#facc15' }),
+		svgNode('stop', { 'offset': '84%', 'stop-color': '#f97316' }),
+		svgNode('stop', { 'offset': '100%', 'stop-color': '#ef4444' })
 	]);
 	defs.appendChild(grad);
 	var g = svgNode('g', { 'class': 'zmesh-fp-cov-legend', 'pointer-events': 'none' }, [

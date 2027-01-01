@@ -495,10 +495,52 @@ function renderCoverageBar(svg, plan, nodes, viewCtx) {
 		});
 	}
 
+	var zoomCur = (svg && typeof svg._zmeshZoom === 'number') ? svg._zmeshZoom : 1;
+	var zoomValBtn = E('button', {
+		'type': 'button',
+		'class': 'zmesh-btn zmesh-btn-sm zmesh-fp-zoom-val',
+		'title': _('Reset room zoom'),
+		'click': function() {
+			if (!svg || typeof svg._zmeshSetZoom !== 'function') return;
+			zoomCur = svg._zmeshSetZoom(1);
+			syncZoomBtns();
+		}
+	}, [ Math.round(zoomCur * 100) + '%' ]);
+	var zoomOutBtn = E('button', {
+		'type': 'button',
+		'class': 'zmesh-btn zmesh-btn-sm zmesh-fp-zoom-btn',
+		'aria-label': _('Zoom out rooms (keep device size)'),
+		'title': _('Zoom out rooms (keep device size)'),
+		'click': function() {
+			if (!svg || typeof svg._zmeshSetZoom !== 'function') return;
+			zoomCur = svg._zmeshSetZoom(zoomCur - 0.2);
+			syncZoomBtns();
+		}
+	}, [ '−' ]);
+	var zoomInBtn = E('button', {
+		'type': 'button',
+		'class': 'zmesh-btn zmesh-btn-sm zmesh-fp-zoom-btn',
+		'aria-label': _('Zoom in rooms (keep device size)'),
+		'title': _('Zoom in rooms (keep device size)'),
+		'click': function() {
+			if (!svg || typeof svg._zmeshSetZoom !== 'function') return;
+			zoomCur = svg._zmeshSetZoom(zoomCur + 0.2);
+			syncZoomBtns();
+		}
+	}, [ '+' ]);
+	function syncZoomBtns() {
+		zoomValBtn.textContent = Math.round(zoomCur * 100) + '%';
+		zoomOutBtn.disabled = !svg || typeof svg._zmeshSetZoom !== 'function' || zoomCur <= 0.81;
+		zoomInBtn.disabled = !svg || typeof svg._zmeshSetZoom !== 'function' || zoomCur >= 2.39;
+	}
+	syncZoomBtns();
+	var zoomGroup = E('span', { 'class': 'zmesh-fp-zoom-group' }, [ zoomOutBtn, zoomValBtn, zoomInBtn ]);
+
 	var floorBar = E('div', { 'class': 'zmesh-fp-floor-bar' }, [
 		mergeToggleBtn,
 		mergeChipsWrap,
 		viewToggleBtn,
+		zoomGroup,
 		E('span', { 'class': 'zmesh-fp-floor-lbl' }, [ _('Floor') ]),
 		sel,
 		settingsBtn,

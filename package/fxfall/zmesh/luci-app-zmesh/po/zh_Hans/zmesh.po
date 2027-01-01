@@ -3362,3 +3362,12 @@ msgstr "当前层"
 
 msgid "Could not save the floor plan: image is too large for router storage. Try a smaller image."
 msgstr "无法保存户型图：图片超过路由器存储上限，请尝试更小的图片。"
+
+msgid "Zoom out rooms (keep device size)"
+msgstr "缩小房间（保持设备大小不变）"
+
+msgid "Reset room zoom"
+msgstr "重置房间缩放"
+
+msgid "Zoom in rooms (keep device size)"
+msgstr "放大房间（保持设备大小不变）"

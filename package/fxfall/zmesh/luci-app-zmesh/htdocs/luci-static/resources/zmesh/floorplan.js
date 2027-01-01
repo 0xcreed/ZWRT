@@ -1969,13 +1969,15 @@ function isoMatrix(plan) {
 	var W = Number(plan && plan.width) || 1000, H = Number(plan && plan.height) || 680;
 	var c30 = 0.8660254, s30 = 0.5;
 	var uSpan = (W + H) * c30, vSpan = (W + H) * s30;
-	var scale = Math.min((W * 0.86) / uSpan, (H * 0.66) / vSpan);
+	var wallH = 28;
+	var scale = Math.min((W * 0.94) / uSpan, (H * 0.82) / vSpan);
+	var f = Math.max(wallH + 14, (H - vSpan * scale) * 0.5 + wallH * 0.35);
 	return {
 		a: c30 * scale, b: s30 * scale,
 		c: -c30 * scale, d: s30 * scale,
 		e: W / 2 - ((W - H) * c30 * 0.5) * scale,
-		f: H * 0.17,
-		wallH: 26
+		f: f,
+		wallH: wallH
 	};
 }
 
