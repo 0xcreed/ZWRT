@@ -512,11 +512,11 @@ static int nnp_pon_apply_uapi_config(struct nnp_pon_ctx *pon,
 	unsigned long flags;
 	char norm_sn[20];
 	u8 sn8[8], regid36[36];
+	bool cred_changed = false;
 	int err;
 
 	if (cfg->flags & ZTE_PON_CFG_F_SET_CRED) {
 		char sn_in[21], reg_in[77];
-		bool cred_changed;
 
 		memcpy(sn_in, cfg->sn, 20U);
 		sn_in[20] = '\0';
@@ -600,7 +600,8 @@ static int nnp_pon_apply_uapi_config(struct nnp_pon_ctx *pon,
 		pon->configured_by_uapi = true;
 		if (same_live_mode) {
 			if ((cfg->flags & ZTE_PON_CFG_F_SET_CRED) &&
-			    (nnp_pon_mode_is_xgmac(pon->pon_mode) ||
+			    ((nnp_pon_mode_is_xgmac(pon->pon_mode) &&
+			      (cred_changed || pon->ploam_fsm.onu_state <= 1U)) ||
 			     pon->pon_mode == NNP_PON_MODE_GPON ||
 			     nnp_pon_mode_is_epon(pon->pon_mode)))
 				nnp_pon_hw_apply_credentials(pon);
@@ -618,7 +619,8 @@ static int nnp_pon_apply_uapi_config(struct nnp_pon_ctx *pon,
 		nnp_pon_uapi_notify_state(pon);
 	} else if ((cfg->flags & ZTE_PON_CFG_F_SET_CRED) &&
 		   pon->mac_initialized &&
-		   (nnp_pon_mode_is_xgmac(pon->pon_mode) ||
+		   ((nnp_pon_mode_is_xgmac(pon->pon_mode) &&
+		     (cred_changed || pon->ploam_fsm.onu_state <= 1U)) ||
 		    pon->pon_mode == NNP_PON_MODE_GPON ||
 		    nnp_pon_mode_is_epon(pon->pon_mode))) {
 		pon->configured_by_uapi = true;
