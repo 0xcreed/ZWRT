@@ -2068,6 +2068,9 @@ void nnp_pon_stop_laser(struct nnp_pon_ctx *pon)
 void nnp_pon_hw_finish_datapath(struct nnp_pon_ctx *pon, u16 primary_gem,
 				 bool have_primary)
 {
+	unsigned long flags;
+	unsigned int slot;
+
 	if (!pon || !pon->pon_base || !pon->mac_initialized)
 		return;
 	if (nnp_pon_mode_is_xgmac(pon->pon_mode)) {
@@ -2076,8 +2079,39 @@ void nnp_pon_hw_finish_datapath(struct nnp_pon_ctx *pon, u16 primary_gem,
 		nnp_pon_hw_write_dgem(pon, 0x3ffU, 1U);
 		nnp_pon_hw_write_dgem(pon, 0x3feU, 1U);
 	}
-	if (have_primary)
-		writel(primary_gem, pon->pon_base + 0x140004U);
+	if (!have_primary)
+		return;
+	writel(primary_gem, pon->pon_base + 0x140004U);
+	if (nnp_pon_mode_is_epon(pon->pon_mode))
+		return;
+	/*
+	 * nnp_pon_provision_gem() replaces the default TX GEM/QID on every
+	 * upstream GEM it installs, so the last provisioned VLAN GEM wins.
+	 * Untagged frames (e.g. PPPoE PADI) skip the VLAN flow lookup in
+	 * nnp_pon_select_tx_meta4() and use these defaults, sending untagged
+	 * traffic to the wrong GEM instead of the primary GEM. Restore the
+	 * defaults to the primary upstream data GEM after all flows are set.
+	 */
+	spin_lock_irqsave(&pon->lock, flags);
+	for (slot = 0U; slot < NNP_PON_MAX_GEMS; ++slot) {
+		const struct nnp_pon_gem_cfg *gm = &pon->gems[slot];
+		u32 meta4;
+
+		if (!gm->valid || !gm->upstream_en || gm->tcont_idx == 0U ||
+		    gm->gem_port_id == pon->omcc_gem_id ||
+		    gm->gem_port_id != primary_gem)
+			continue;
+		if (!nnp_pon_encode_itu_tx_meta4(gm->tcont_idx, gm->prio_qid,
+						 gm->gem_port_id, &meta4)) {
+			pon->default_tcont = gm->tcont_idx;
+			pon->default_qid = gm->prio_qid;
+			pon->default_data_gem = gm->gem_port_id;
+			pon->active_data_meta4 = meta4;
+			pon->data_tx_enabled = true;
+		}
+		break;
+	}
+	spin_unlock_irqrestore(&pon->lock, flags);
 }
 
 int nnp_pon_hw_apply_mode(struct nnp_pon_ctx *pon, u8 mode, bool force)
