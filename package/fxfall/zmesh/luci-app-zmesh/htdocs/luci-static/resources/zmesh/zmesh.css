@@ -39,11 +39,11 @@
 	--zmesh-fp-furn: rgba(71, 85, 105, 0.085);
 	--zmesh-fp-furn-soft: rgba(71, 85, 105, 0.065);
 	--zmesh-fp-furn-line: rgba(71, 85, 105, 0.22);
-	--zmesh-fp-label: #1f2937;
-	--zmesh-fp-area: #4b5563;
-	--zmesh-fp-halo: rgba(255, 255, 255, 0.72);
-	--zmesh-fp-chip-bg: rgba(255, 255, 255, 0.86);
-	--zmesh-fp-chip-border: rgba(15, 23, 42, 0.10);
+	--zmesh-fp-label: rgba(71, 85, 105, 0.62);
+	--zmesh-fp-area: rgba(100, 116, 139, 0.50);
+	--zmesh-fp-halo: rgba(255, 255, 255, 0.55);
+	--zmesh-fp-chip-bg: rgba(255, 255, 255, 0.34);
+	--zmesh-fp-chip-border: rgba(148, 163, 184, 0.16);
 	--zmesh-fp-grain: rgba(122, 84, 44, 0.055);
 	--zmesh-fp-walltop: #f7f4ee;
 	--zmesh-fp-walls1: #b5ad9f;
@@ -106,11 +106,11 @@ body.dark .zmesh-modal {
 	--zmesh-fp-furn: rgba(203, 213, 225, 0.07);
 	--zmesh-fp-furn-soft: rgba(203, 213, 225, 0.05);
 	--zmesh-fp-furn-line: rgba(203, 213, 225, 0.22);
-	--zmesh-fp-label: #f1f5f9;
-	--zmesh-fp-area: #cbd5e1;
-	--zmesh-fp-halo: rgba(15, 23, 42, 0.72);
-	--zmesh-fp-chip-bg: rgba(15, 23, 42, 0.78);
-	--zmesh-fp-chip-border: rgba(255, 255, 255, 0.16);
+	--zmesh-fp-label: rgba(203, 213, 225, 0.56);
+	--zmesh-fp-area: rgba(148, 163, 184, 0.46);
+	--zmesh-fp-halo: rgba(15, 23, 42, 0.52);
+	--zmesh-fp-chip-bg: rgba(15, 23, 42, 0.30);
+	--zmesh-fp-chip-border: rgba(148, 163, 184, 0.14);
 	--zmesh-fp-grain: rgba(255, 255, 255, 0.03);
 	--zmesh-fp-walltop: #e2e8f0;
 	--zmesh-fp-walls1: #64748b;
@@ -168,11 +168,11 @@ body.dark .zmesh-modal {
 		--zmesh-fp-furn: rgba(203, 213, 225, 0.07);
 		--zmesh-fp-furn-soft: rgba(203, 213, 225, 0.05);
 		--zmesh-fp-furn-line: rgba(203, 213, 225, 0.22);
-		--zmesh-fp-label: #f1f5f9;
-		--zmesh-fp-area: #cbd5e1;
-		--zmesh-fp-halo: rgba(15, 23, 42, 0.72);
-		--zmesh-fp-chip-bg: rgba(15, 23, 42, 0.78);
-		--zmesh-fp-chip-border: rgba(255, 255, 255, 0.16);
+		--zmesh-fp-label: rgba(203, 213, 225, 0.56);
+		--zmesh-fp-area: rgba(148, 163, 184, 0.46);
+		--zmesh-fp-halo: rgba(15, 23, 42, 0.52);
+		--zmesh-fp-chip-bg: rgba(15, 23, 42, 0.30);
+		--zmesh-fp-chip-border: rgba(148, 163, 184, 0.14);
 		--zmesh-fp-grain: rgba(255, 255, 255, 0.03);
 		--zmesh-fp-walltop: #e2e8f0;
 		--zmesh-fp-walls1: #64748b;
@@ -1199,27 +1199,28 @@ body.dark .zmesh-modal {
 .zmesh-fp-label-chip {
 	fill: var(--zmesh-fp-chip-bg);
 	stroke: var(--zmesh-fp-chip-border);
-	stroke-width: 1;
+	stroke-width: 0.75;
+	pointer-events: none;
 }
 
 .zmesh-fp-label {
 	fill: var(--zmesh-fp-label);
-	font-weight: 650;
-	letter-spacing: 0.3px;
+	font-weight: 500;
+	letter-spacing: 0.25px;
 	pointer-events: none;
 	paint-order: stroke fill;
 	stroke: var(--zmesh-fp-halo);
-	stroke-width: 4px;
+	stroke-width: 2.5px;
 	stroke-linejoin: round;
 }
 
 .zmesh-fp-area {
 	fill: var(--zmesh-fp-area);
-	font-weight: 500;
+	font-weight: 400;
 	pointer-events: none;
 	paint-order: stroke fill;
 	stroke: var(--zmesh-fp-halo);
-	stroke-width: 3px;
+	stroke-width: 2px;
 	stroke-linejoin: round;
 }
 
@@ -2003,8 +2004,8 @@ body.dark .zmesh-fp-cov-hint.is-warn,
 .zmesh-fp-svg.has-coverage .zmesh-fp-area {
 	paint-order: stroke;
 	stroke: var(--zmesh-fp-floor);
-	stroke-opacity: 0.75;
-	stroke-width: 2.6px;
+	stroke-opacity: 0.55;
+	stroke-width: 2px;
 	stroke-linejoin: round;
 }
 

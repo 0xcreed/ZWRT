@@ -2888,18 +2888,13 @@ function renderFloorplanTopologySvg(nodes, onSelectNode, opts) {
 	function syncIsoPositions() {
 		if (!isoMode || !isoM)
 			return;
-		var scale = 0.82;
 		nodeGroups.forEach(function(ng) {
 			var it = ng && ng.item, el = ng && ng.g;
 			if (!it || !el || typeof it.cx !== 'number' || typeof it.cy !== 'number')
 				return;
 			var sp = floorplan.projectPoint(isoM, it.cx, it.cy);
-			/* In 3D view show main router cards cleanly; compact client chips hide so
-			 * they never obscure rooms (router badges still show client counts). */
-			if (it.kind === 'client')
-				el.setAttribute('display', 'none');
-			else
-				el.setAttribute('display', 'inline');
+			var scale = it.kind === 'router' ? 0.84 : 0.80;
+			el.setAttribute('display', 'inline');
 			var w = (it.w || 120) * scale, h = (it.h || 48) * scale;
 			el.setAttribute('transform', 'translate(' + (Math.round((sp.x - w / 2) * 10) / 10) + ',' + (Math.round((sp.y - h / 2) * 10) / 10) + ') scale(' + scale + ')');
 		});
@@ -2908,17 +2903,28 @@ function renderFloorplanTopologySvg(nodes, onSelectNode, opts) {
 
 	var labelLayer = (typeof svg.querySelector === 'function' ? svg.querySelector('.zmesh-fp-label-layer') : (svg.querySelectorAll('.zmesh-fp-label-layer')[0] || null));
 	if (labelLayer) {
-		var obstacles = [];
-		nodeGroups.forEach(function(ng) {
-			var it = ng && ng.item;
-			if (it && typeof it.cx === 'number' && typeof it.cy === 'number' && (!isoMode || it.kind !== 'client')) {
-				var center = (isoMode && isoM) ? floorplan.projectPoint(isoM, it.cx, it.cy) : { x: it.cx, y: it.cy };
-				obstacles.push({ x: center.x - (it.w || 120) / 2 - 3, y: center.y - (it.h || 48) / 2 - 3,
-					w: (it.w || 120) + 6, h: (it.h || 48) + 6, weight: it.kind === 'router' ? 5 : 1 });
-			}
-		});
+		if (typeof labelLayer.setAttribute === 'function')
+			labelLayer.setAttribute('pointer-events', 'none');
 		var placeRoomLabels = function() {
-			svg.appendChild(labelLayer);
+			var obstacles = [];
+			nodeGroups.forEach(function(ng) {
+				var it = ng && ng.item;
+				if (it && typeof it.cx === 'number' && typeof it.cy === 'number') {
+					var sc = (isoMode && isoM) ? (it.kind === 'router' ? 0.84 : 0.80) : 1;
+					var ow = (it.w || 120) * sc, oh = (it.h || 48) * sc;
+					var center = (isoMode && isoM) ? floorplan.projectPoint(isoM, it.cx, it.cy) : { x: it.cx, y: it.cy };
+					obstacles.push({ x: center.x - ow / 2 - 3, y: center.y - oh / 2 - 3,
+						w: ow + 6, h: oh + 6, weight: it.kind === 'router' ? 5 : 2 });
+				}
+			});
+			var labelAnchor = (isoMode && edgeHost && edgeHost.parentNode === svg)
+				? edgeHost
+				: ((typeof svg.querySelector === 'function' ? svg.querySelector('.zmesh-fp-rooms') : (svg.querySelectorAll('.zmesh-fp-rooms')[0] || null))
+					|| (nodeGroups[0] && nodeGroups[0].g) || null);
+			if (labelAnchor && labelAnchor.parentNode === svg && typeof svg.insertBefore === 'function')
+				svg.insertBefore(labelLayer, labelAnchor);
+			else
+				svg.appendChild(labelLayer);
 			var groups = labelLayer.querySelectorAll('.zmesh-fp-label-group');
 			Array.prototype.forEach.call(groups, function(g) {
 				var rm = null;
