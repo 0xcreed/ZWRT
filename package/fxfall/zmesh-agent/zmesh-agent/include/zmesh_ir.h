@@ -212,6 +212,7 @@ struct zmesh_sta_metric_ir {
 	bool     rrm_capable;
 	bool     btm_capable;
 	bool     ft_capable;
+	bool     btm_cap_known;
 };
 
 struct zmesh_node_ir {

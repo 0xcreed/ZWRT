@@ -172,7 +172,7 @@ zmesh_err_t zmesh_1905_build_ap_metrics_resp_ex(uint8_t *buf, size_t cap, size_t
 						size_t radio_count,
 						const struct zmesh_sta_metric_ir *stas,
 						size_t sta_count,
-						bool allow_ft);
+						uint8_t extra_sta_caps);
 zmesh_err_t zmesh_1905_build_ap_metrics_resp(uint8_t *buf, size_t cap, size_t *out_len,
 					     uint16_t mid,
 					     const struct zmesh_radio_ir *radios,
@@ -183,7 +183,7 @@ zmesh_err_t zmesh_1905_build_sta_metrics_resp_ex(uint8_t *buf, size_t cap, size_
 						 uint16_t mid,
 						 const struct zmesh_sta_metric_ir *stas,
 						 size_t sta_count, const uint8_t filter[6],
-						 bool allow_ft);
+						 uint8_t extra_sta_caps);
 zmesh_err_t zmesh_1905_build_sta_metrics_resp(uint8_t *buf, size_t cap, size_t *out_len,
 					      uint16_t mid,
 					      const struct zmesh_sta_metric_ir *stas,

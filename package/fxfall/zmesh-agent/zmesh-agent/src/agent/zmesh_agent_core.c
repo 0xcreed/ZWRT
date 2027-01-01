@@ -258,6 +258,7 @@ zmesh_err_t zmesh_agent_refresh_telemetry(struct zmesh_agent_ctx *ag)
 				ag->stas[i].rrm_capable = false;
 				ag->stas[i].btm_capable = false;
 				ag->stas[i].ft_capable = false;
+				ag->stas[i].btm_cap_known = false;
 			}
 		}
 	}
@@ -1871,12 +1872,21 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 		if (!reply_buf || reply_cap == 0U)
 			return ZMESH_OK;
 		(void)zmesh_agent_refresh_telemetry(ag);
-		rc = zmesh_1905_build_ap_metrics_resp_ex(reply_buf, reply_cap, reply_len,
-							 hdr.mid, ag->radios, ag->radio_count,
-							 ag->stas, ag->sta_count,
-							 src_mac && ag->controller_pinned &&
-							 memcmp(src_mac, ag->controller_mac, 6U) == 0 &&
-							 (ag->controller_ext_caps & ZMESH_EXT_CAP_STA_FT) != 0U);
+		{
+			uint8_t extra_sta_caps = 0U;
+
+			if (src_mac && ag->controller_pinned &&
+			    memcmp(src_mac, ag->controller_mac, 6U) == 0) {
+				if ((ag->controller_ext_caps & ZMESH_EXT_CAP_STA_FT) != 0U)
+					extra_sta_caps |= ZMESH_STA_FT;
+				if ((ag->controller_ext_caps & ZMESH_EXT_CAP_STA_BTM_KNOWN) != 0U)
+					extra_sta_caps |= ZMESH_STA_BTM_KNOWN;
+			}
+			rc = zmesh_1905_build_ap_metrics_resp_ex(
+				reply_buf, reply_cap, reply_len, hdr.mid,
+				ag->radios, ag->radio_count,
+				ag->stas, ag->sta_count, extra_sta_caps);
+		}
 		if (rc == ZMESH_OK)
 			ag->tx_frames++;
 		return rc;
@@ -1896,11 +1906,20 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 		if (!reply_buf || reply_cap == 0U)
 			return ZMESH_OK;
 		(void)zmesh_agent_refresh_telemetry(ag);
-		rc = zmesh_1905_build_sta_metrics_resp_ex(reply_buf, reply_cap, reply_len,
-							  hdr.mid, ag->stas, ag->sta_count, filter,
-							  src_mac && ag->controller_pinned &&
-							  memcmp(src_mac, ag->controller_mac, 6U) == 0 &&
-							  (ag->controller_ext_caps & ZMESH_EXT_CAP_STA_FT) != 0U);
+		{
+			uint8_t extra_sta_caps = 0U;
+
+			if (src_mac && ag->controller_pinned &&
+			    memcmp(src_mac, ag->controller_mac, 6U) == 0) {
+				if ((ag->controller_ext_caps & ZMESH_EXT_CAP_STA_FT) != 0U)
+					extra_sta_caps |= ZMESH_STA_FT;
+				if ((ag->controller_ext_caps & ZMESH_EXT_CAP_STA_BTM_KNOWN) != 0U)
+					extra_sta_caps |= ZMESH_STA_BTM_KNOWN;
+			}
+			rc = zmesh_1905_build_sta_metrics_resp_ex(
+				reply_buf, reply_cap, reply_len, hdr.mid,
+				ag->stas, ag->sta_count, filter, extra_sta_caps);
+		}
 		if (rc == ZMESH_OK)
 			ag->tx_frames++;
 		return rc;

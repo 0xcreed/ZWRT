@@ -37,7 +37,8 @@ static bool append_node_clients_json(const struct zmesh_remote_sta *clients,
 		if ((clients[c].source_mask & (ZMESH_CLI_SRC_OEM_WIFI | ZMESH_CLI_SRC_OEM_WIRED)) == 0U &&
 		    now_ms > clients[c].signal_ms + ZMESH_SIGNAL_STALE_MS)
 			sig = 0;
-		if (data && clients[c].metrics_ms && now_ms >= clients[c].metrics_ms &&
+		if ((data & (ZMESH_STA_GEN_MASK | ZMESH_STA_RRM | ZMESH_STA_BTM)) != 0U &&
+		    clients[c].metrics_ms && now_ms >= clients[c].metrics_ms &&
 		    now_ms - clients[c].metrics_ms <= ZMESH_SIGNAL_STALE_MS &&
 		    strcmp(ci->conn_type, "wired") != 0)
 			(void)snprintf(extra, sizeof(extra),
@@ -1301,7 +1302,7 @@ static void format_roam_status_json(struct zmeshd_state *st, char *out, size_t o
 		"\"recent_events\":[",
 		(unsigned long long)st->dp.reactive_migrations,
 		(unsigned long long)st->roam_events,
-		(st->dp.npu_fd >= 0 || st->dp.npu_hook != NULL) ? "true" : "false",
+		(st->dp.npu_fd >= 0 || st->dp.ecm_available || st->dp.npu_hook != NULL) ? "true" : "false",
 		(unsigned long long)st->dp.npu_roam_flushes,
 		(unsigned long long)st->dp.npu_flushed_fdb,
 		(unsigned long long)st->dp.npu_flushed_flows,
