@@ -24,15 +24,12 @@
 #include <string.h>
 #endif
 
-#include "nnp_gen_hw_abi.h"
-#include "nnp_base_hw_abi.h"
-#include "nnp_xlate_hw_abi.h"
+#include "nnp_abi.h"
+#include "nnp_fw_hal.h"
 
-#define NNP_MANIFEST_MAGIC_LE       0x32564e4eU /* "NNV2" Little-Endian */
-#define NNP_ABI_MAJOR               2U
-#define NNP_ABI_MINOR               1U
-#define NNP_ABI_MINOR_NNP         2U
-#define NNP_ABI_MINOR_XLATE         4U
+#define NNP_MANIFEST_MAGIC_LE       NNP_FW_MANIFEST_MAGIC_LE /* "NNV2" Little-Endian */
+#define NNP_ABI_MAJOR               NNP_FW_ABI_MAJOR
+#define NNP_ABI_MINOR               NNP_FW_ABI_MINOR
 
 #define NNP_TLV_FLAG_CRITICAL       (1U << 0)
 #define NNP_TLV_LOGICAL_TABLES      0x0301U
@@ -55,30 +52,7 @@
 #define NNP_MF_FLAG_NO_SPA15_CSUM   (1U << 2) /* FG-139 mandatory on cleanroom nnp.bin */
 #define NNP_MF_FLAG_Z3_PROVEN       (1U << 3)
 #define NNP_MF_FLAG_TRIPLE_SIM_CERT (1U << 4)
-#define NNP_MF_FLAG_EXT_PORT_V24    (1U << 5) /* ABI 2.4 ext-eth / USB-WAN vports 57..61 */
-#define NNP_MF_FLAGS_KNOWN_MASK     0x003fU
-
-/* Universal External Ethernet (`ext-eth` + USB-WAN) ABI 2.4 Silicon Contract */
-#define NNP_EXT_VPORT_BASE               57U
-#define NNP_EXT_VPORT_MAX                61U
-#define NNP_EXT_VPORT_COUNT              5U
-#define NNP_EXT_EGRESS_CPU_QUEUE         8U  /* IDM RX Q8 (`qid9 = 0x0193 + 8 = 0x019b`) */
-
-#define NNP_EXT_INGRESS_META4_MAGIC      0xa0000000U /* 5'b10100 << 27 (BIT(27)==0) */
-#define NNP_EXT_INGRESS_META4_MASK       0xf8000000U
-#define NNP_EXT_INGRESS_META4_VPORT_SHIFT 20U
-#define NNP_EXT_INGRESS_META4_IPV4       (1U << 19)
-#define NNP_EXT_INGRESS_META4_IPV6       (1U << 18)
-#define NNP_EXT_INGRESS_META4_TCP        (1U << 17)
-#define NNP_EXT_INGRESS_META4_UDP        (1U << 16)
-#define NNP_EXT_INGRESS_META4_L4_SHIFT   8U
-#define NNP_EXT_INGRESS_META4_L3_MASK    0xffU
-
-#define NNP_IDM_EXT_EGRESS_HI24          0x45585400U /* "EXT\0" */
-#define NNP_IDM_EXT_EGRESS_HI24_MASK     0xffffff00U
-#define NNP_IDM_EXT_EGRESS_WIRETAP_BIT   (1U << 6)
-#define NNP_IDM_EXT_EGRESS_VPORT_MASK    0x3fU
-#define NNP_IDM_EXT_PUNT_HI24            0x45584900U /* "EXI\0" */
+#define NNP_MF_FLAGS_KNOWN_MASK     0x001fU
 
 #ifndef NNP_TAIL80_EXPECTED_CRC32
 #define NNP_TAIL80_EXPECTED_CRC32   0xd93c938fU /* FG-017 BE59 Tail-80 invariant */
@@ -139,7 +113,7 @@ struct nnp_logical_table_entry {
 	uint8_t  zcam_cell_mask5;    /* +0x07: 1..0x1f for ZCAM; 0 for ERAM/PLCR */
 	uint32_t base_blk_or_cap;    /* +0x08: ERAM/PLCR base_blk or ZCAM max_entries_cap */
 	uint32_t depth_entries;      /* +0x0c: ERAM/PLCR depth or ZCAM 256 */
-	uint64_t c11_abi_hash64;     /* +0x10: Single-source nnp_gen_hw_abi.h lock */
+	uint64_t c11_abi_hash64;     /* +0x10: Single-source nnp_abi.h lock */
 	uint32_t table_flags;        /* +0x18 */
 	uint32_t reserved32;         /* +0x1c: MUST be 0 */
 };
@@ -187,6 +161,8 @@ struct nnp_parsed_manifest {
 	uint32_t total_zcam_quota;
 	bool     has_se_plcr_sdt26;
 	bool     provenance_verified;
+	bool     has_abi_spec_hash64;
+	uint64_t abi_spec_hash64;
 	uint32_t unknown_noncrit_tlvs;
 	struct nnp_probe_expect_info probe_info;
 	struct nnp_ext_hooks_info ext_hooks;
