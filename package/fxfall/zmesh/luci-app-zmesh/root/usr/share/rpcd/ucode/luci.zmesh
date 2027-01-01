@@ -20,6 +20,8 @@ const STOCK_LED_OFF = '/var/run/rtl9617c_leds_off';
 const LED_LOCATE_PID = '/tmp/zmesh-led-locate.pid';
 const LED_LOCATE_SNAP = '/tmp/zmesh-led-locate.json';
 const SR1010_NETLED_PID = '/var/run/sr1010-netled.pid';
+const FTTR_FDB_PATH = '/sys/kernel/debug/nnp/fttr_fdb';
+const FTTR_FDB_MAX_AGE_MS = 300000;
 
 const LED_NETDEV_MODES = [
 	'link', 'link_10', 'link_100', 'link_1000', 'link_2500', 'link_5000', 'link_10000',
@@ -2466,7 +2468,7 @@ function build_topology_nodes(uci, g, live_status, raw_nodes, acl_mode, acl_list
 				if (length(am_lc) >= 12)
 					mesh_by_mac[am_lc] = mn;
 			}
-			const pending_onus = [];
+			let pending_onus = [];
 			const apply_fttr_match = function(matched, o, sn_clean, is_on, onu_rx, onu_tx, olt_rx, health, raw_unis, build_fttr_ports) {
 				merged_ids[matched.node_id] = true;
 				matched.fttr_merged = true;
@@ -2582,7 +2584,7 @@ function build_topology_nodes(uci, g, live_status, raw_nodes, acl_mode, acl_list
 					return out_ports;
 				};
 
-				const omac_lc = lc(trim('' + (o.mac || '')));
+				const omac_lc = lc(trim('' + (o.mac || o.mgmt_mac || '')));
 				const matched = mesh_by_sn[sn_lc] || (length(omac_lc) >= 12 ? mesh_by_mac[omac_lc] : null) || null;
 				if (matched && !merged_ids[matched.node_id]) {
 					apply_fttr_match(matched, o, sn_clean, is_on, onu_rx, onu_tx, olt_rx, health, raw_unis, build_fttr_ports);
@@ -2590,6 +2592,73 @@ function build_topology_nodes(uci, g, live_status, raw_nodes, acl_mode, acl_list
 					push(pending_onus, {
 						o, sn_clean, sn_lc, is_on, onu_rx, onu_tx, olt_rx, health, raw_unis, build_fttr_ports
 					});
+				}
+			}
+			/* Secondary match via fresh NNP FTTR FDB entries: require a unique 1:1
+			 * online ONU (matching data_gem when known) <-> Mesh AL MAC pair so
+			 * client MACs and cross-ONU conflicts never cause a false merge.
+			 */
+			if (length(pending_onus) > 0) {
+				const fdb_raw = readfile(FTTR_FDB_PATH);
+				if (type(fdb_raw) == 'string' && length(fdb_raw) > 0) {
+					const pending_by_oid = {};
+					const dup_oid = {};
+					for (let po in pending_onus) {
+						if (!po.is_on || po.o.onu_id == null)
+							continue;
+						const oid_k = '' + (+po.o.onu_id);
+						if (pending_by_oid[oid_k]) {
+							dup_oid[oid_k] = true;
+							delete pending_by_oid[oid_k];
+						} else if (!dup_oid[oid_k]) {
+							pending_by_oid[oid_k] = po;
+						}
+					}
+					const onu_cands = {};
+					const node_cands = {};
+					for (let line in split(fdb_raw, '\n')) {
+						const fm = match(line, /mac=([0-9a-fA-F:]{17})\b.*\bgem=0x([0-9a-fA-F]+)\b.*\bonu=([0-9]+)\b.*\bage_ms=([0-9]+)\b/);
+						if (!fm)
+							continue;
+						const fmac = lc(fm[1]);
+						const fgem = int(fm[2], 16);
+						const foid = '' + (+fm[3]);
+						const fage = +fm[4];
+						if (fage > FTTR_FDB_MAX_AGE_MS)
+							continue;
+						const mn = mesh_by_mac[fmac];
+						if (!mn || !mn.online || merged_ids[mn.node_id])
+							continue;
+						const po = pending_by_oid[foid];
+						if (!po)
+							continue;
+						const dgem = +(po.o.data_gem || 0);
+						if (dgem > 0 && fgem != dgem)
+							continue;
+						if (!onu_cands[foid])
+							onu_cands[foid] = {};
+						onu_cands[foid][mn.node_id] = mn;
+						if (!node_cands[mn.node_id])
+							node_cands[mn.node_id] = {};
+						node_cands[mn.node_id][foid] = true;
+					}
+					const still_pending = [];
+					for (let po in pending_onus) {
+						const foid = (po.is_on && po.o.onu_id != null) ? ('' + (+po.o.onu_id)) : '';
+						const oc = length(foid) > 0 ? onu_cands[foid] : null;
+						const okeys = oc ? keys(oc) : [];
+						if (length(okeys) == 1) {
+							const nid = okeys[0];
+							const nc = node_cands[nid];
+							const mn = oc[nid];
+							if (nc && length(keys(nc)) == 1 && mn && !merged_ids[mn.node_id]) {
+								apply_fttr_match(mn, po.o, po.sn_clean, po.is_on, po.onu_rx, po.onu_tx, po.olt_rx, po.health, po.raw_unis, po.build_fttr_ports);
+								continue;
+							}
+						}
+						push(still_pending, po);
+					}
+					pending_onus = still_pending;
 				}
 			}
 			const unmatched_fttr_nodes = [];
