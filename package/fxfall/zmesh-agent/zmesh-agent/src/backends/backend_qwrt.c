@@ -3895,6 +3895,29 @@ static zmesh_err_t qwrt_flush_sta(const uint8_t sta_mac[6], const char *old_ifna
 
 /* ---------------- Pure-Integer QSDK `wlanconfig` & MTK `stainfo` Parsers ---------------- */
 
+
+bool zmesh_qwrt_akm_is_ft(const char *val)
+{
+	unsigned long sel;
+	char *endp = NULL;
+
+	if (!val)
+		return false;
+	while (*val == ' ' || *val == '\t')
+		val++;
+	if (strncasecmp(val, "00-0f-ac-", 9U) != 0)
+		return false;
+	val += 9U;
+	if (!isdigit((unsigned char)*val))
+		return false;
+	sel = strtoul(val, &endp, 10);
+	if (!endp || (*endp != '\0' && *endp != '\r' && *endp != '\n' &&
+		      *endp != ' ' && *endp != '\t'))
+		return false;
+	return (sel == 3UL || sel == 4UL || sel == 9UL || sel == 13UL ||
+		sel == 19UL || sel == 22UL || sel == 23UL);
+}
+
 uint32_t zmesh_qwrt_parse_rate_kbps(const char *token)
 {
 	uint64_t whole = 0ULL, frac = 0ULL, frac_div = 1ULL;

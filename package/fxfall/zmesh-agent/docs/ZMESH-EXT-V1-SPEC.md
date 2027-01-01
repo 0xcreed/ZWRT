@@ -87,11 +87,11 @@ All `ZMesh-Ext v1` payloads are carried inside standard **IEEE 1905.1 Vendor Spe
 | `0x1D` | `EXT_NODE_TELEM` | `0x0003` (Topo Resp) | Agent -> Controller | v2.0 takeover node CPU permille, RAM usage, and temperature (mC) |
 | `0x1E` | `EXT_PAIR_TOKEN` | `0x0004` (Vendor Specific) | Both | v2.0 takeover pairing handshake token |
 | `0x1F` | `EXT_LED_CTRL_V2` | `0x0004` (Vendor Specific) | Controller -> Agent | v2.0 takeover structured LED control (`1=on, 2=off, 3=locate`) |
-| `0x20` | `EXT_STA_CAPS` | `0x800C`, `0x800E` | Agent -> Controller | Optional Wi-Fi generation, RRM and BSS transition support for the station list |
+| `0x20` | `EXT_STA_CAPS` | `0x800C`, `0x800E` | Agent -> Controller | Optional Wi-Fi generation, RRM, BSS transition and 802.11r FT support for the station list |
 
-An agent may append one `EXT_STA_CAPS` TLV with zero flags. Its payload has one byte for every 26-byte single-BSSID `0x96` TLV in the same message, in wire order. The low three bits carry the station's Wi-Fi generation (4 to 7, or 0 for unknown). Bit 3 indicates RRM and bit 4 indicates BSS transition support. The remaining bits must be zero. A zero byte has no display data. The receiver ignores a duplicate or malformed extension and continues to use the standard metrics. These flags are for display only and do not change steering.
+An agent may append one `EXT_STA_CAPS` TLV with zero flags. Its payload has one byte for every 26-byte single-BSSID `0x96` TLV in the same message, in wire order. The low three bits carry the station's Wi-Fi generation (4 to 7, or 0 for unknown). Bit 3 indicates RRM and bit 4 indicates BSS transition support. Bit 5 (`0x20`) indicates 802.11r FT association and is emitted only when the requesting controller is pinned and advertises `ZMESH_EXT_CAP_STA_FT` (bit 26 in `EXT_CAPS`). Bits 6..7 must be zero. A zero byte has no display data. The receiver ignores a duplicate or malformed extension and continues to use the standard metrics. These flags are for display only and do not change steering.
 
-> **Canonical single source of truth**: All CMDU types, 1905.1 TLVs, SubTypes `0x01..0x20`, and Capability bits `0..25` are defined in `zmesh_wire_defs.h` (identical SHA-256 across `zmesh` and `zmesh-agent`) with compile-time `_Static_assert` guards.
+> **Canonical single source of truth**: All CMDU types, 1905.1 TLVs, SubTypes `0x01..0x20`, and Capability bits `0..26` are defined in `zmesh_wire_defs.h` (identical SHA-256 across `zmesh` and `zmesh-agent`) with compile-time `_Static_assert` guards.
 
 ### Capability Bitmap (`caps_bitmap` in `EXT_CAPS`)
 
@@ -123,6 +123,7 @@ An agent may append one `EXT_STA_CAPS` TLV with zero flags. Its payload has one 
 | 23 | `0x00800000` | `ZMESH_EXT_CAP_AC_PORT_VLAN` | v3.1 Enterprise AC switch port VLAN (`0x15`) |
 | 24 | `0x01000000` | `ZMESH_EXT_CAP_AC_RATELIMIT` | v3.1 Enterprise AC L2 VAP/node `tc` rate limit (`0x16`) |
 | 25 | `0x02000000` | `ZMESH_EXT_CAP_AC_WIDS` | v3.1 Enterprise AC passive WIDS rogue AP report (`0x17`) |
+| 26 | `0x04000000` | `ZMESH_EXT_CAP_STA_FT` | `EXT_STA_CAPS` bit 5 (`0x20`) 802.11r FT association reporting |
 
 ### 3.1 `EXT_INTENT_DELTA` Optional Per-Band Section (split-band)
 

@@ -215,6 +215,7 @@ static void *mock_hapd_thread(void *arg)
 					"tx_rate_info=8660\n"
 					"rx_rate_info=7200\n"
 					"connected_time=120\n"
+					"AKMSuiteSelector=00-0f-ac-9\n"
 					"ext_capab=00000800\n"
 					"rrm_caps=7300000000\n";
 				(void)send(tw->cmd_srv, s1, strlen(s1), 0);
@@ -373,7 +374,7 @@ static void test_m2_r3_r4_special_ssid_gc_frag_and_twin_hapd(void)
 	assert(strcmp(st->local_hapd.clients[0].phy_mode, "11be") == 0);
 	assert(st->local_hapd.client_count == 1U && st->local_hapd.radios[0].sta_count == 1U);
 	assert(st->local_hapd.clients[0].mac[5] == 0x01U);
-	assert(st->local_hapd.clients[0].btm_capable && st->local_hapd.clients[0].rrm_capable);
+	assert(st->local_hapd.clients[0].btm_capable && st->local_hapd.clients[0].rrm_capable && st->local_hapd.clients[0].ft_capable);
 
 	/* Add online remote node with same special SSID -> force reconcile pushes SET_NEIGHBOR */
 	memset(&nb, 0, sizeof(nb));

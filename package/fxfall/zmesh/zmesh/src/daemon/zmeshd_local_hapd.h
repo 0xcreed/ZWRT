@@ -53,6 +53,7 @@ struct zmeshd_hapd_vap {
 	bool     attached;
 	bool     is_twin;
 	char     ifname[16];
+	char     parent_dev[32];
 	int      cmd_fd;
 	int      ev_fd;
 	char     cmd_sock_path[108];
@@ -138,6 +139,11 @@ zmesh_err_t zmeshd_local_hapd_del_client(struct zmeshd_local_hapd *lh,
 					 const char *opt_ifname,
 					 const uint8_t opt_bssid[6],
 					 const uint8_t sta_mac[6]);
+
+/* Overlay true QSDK RSSI/rates from `wlanconfig <ifname> list sta` output */
+void zmeshd_local_hapd_overlay_wlanconfig(const char *text,
+					  struct zmesh_client_ir *clients,
+					  size_t count);
 
 /* Encode raw SSID bytes as lowercase hex string (immune to spaces, quotes & UTF-8; FG-ZRM-22) */
 void zmesh_ssid_to_hex(const char *ssid, char *hex_out, size_t hex_cap);

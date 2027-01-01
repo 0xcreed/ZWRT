@@ -255,7 +255,8 @@ static const uint8_t *sta_caps_for_metrics(const struct zmesh_tlv_index *tlvs)
 	for (i = 0U; i < count; ++i) {
 		uint8_t gen = caps[i] & ZMESH_STA_GEN_MASK;
 
-		if ((gen && gen < 4U) || (caps[i] & ~(ZMESH_STA_GEN_MASK | ZMESH_STA_RRM | ZMESH_STA_BTM)))
+		if ((gen && gen < 4U) ||
+		    (caps[i] & ~(ZMESH_STA_GEN_MASK | ZMESH_STA_RRM | ZMESH_STA_BTM | ZMESH_STA_FT)))
 			return NULL;
 	}
 	return caps;
@@ -535,7 +536,8 @@ static void fill_ctrl_ext_caps(const struct zmeshd_state *st,
 			    ZMESH_EXT_CAP_IR_DELTA |
 			    ZMESH_EXT_CAP_2PC_ROLLBACK |
 			    ZMESH_EXT_CAP_ROAM_STEER |
-			    ZMESH_EXT_CAP_CONTROLLER_READY;
+			    ZMESH_EXT_CAP_CONTROLLER_READY |
+			    ZMESH_EXT_CAP_STA_FT;
 	if (st->net.udp_active)
 		caps->caps_bitmap |= ZMESH_EXT_CAP_UDP_FALLBACK;
 	caps->role = (uint8_t)st->role;

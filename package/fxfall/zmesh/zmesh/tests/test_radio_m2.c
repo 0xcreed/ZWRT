@@ -201,8 +201,8 @@ static void test_station_caps(void)
 	assert(st->node_client_cnt[0] == 2U && rs[0].metric_caps == 0x0DU && rs[1].metric_caps == 0x16U);
 	assert(!rs[0].info.rrm_capable && !rs[1].info.btm_capable && !st->roam_events);
 	assert(append_node_clients_json(rs, 2U, zmesh_mono_ms(), g_js, sizeof(g_js), &pos));
-	assert(strstr(g_js, "\"wifi_gen\":5,\"kv_11k\":true,\"kv_11v\":false") &&
-	       strstr(g_js, "\"wifi_gen\":6,\"kv_11k\":false,\"kv_11v\":true"));
+	assert(strstr(g_js, "\"wifi_gen\":5,\"kv_11k\":true,\"kv_11v\":false,\"kv_11r\":false") &&
+	       strstr(g_js, "\"wifi_gen\":6,\"kv_11k\":false,\"kv_11v\":true,\"kv_11r\":false"));
 	pos = 0U;
 	assert(append_node_clients_json(rs, 2U, rs[1].metrics_ms + ZMESH_SIGNAL_STALE_MS + 1U,
 					g_js, sizeof(g_js), &pos) && !strstr(g_js, "wifi_gen"));
@@ -222,8 +222,22 @@ static void test_station_caps(void)
 	ext[6] = 1U;
 	assert(!sta_caps_for_metrics(&tl));
 	ext[6] = 0U;
-	ext[7] = 0x20U;
+	ext[7] = 0x40U;
 	assert(!sta_caps_for_metrics(&tl));
+	ext[7] = 0x80U;
+	assert(!sta_caps_for_metrics(&tl));
+	/* ZMESH_STA_FT (0x20) is accepted alone and combined with gen/RRM/BTM */
+	ext[7] = 0x20U;
+	assert(sta_caps_for_metrics(&tl) != NULL);
+	ext[7] = 0x3EU; /* gen=6 | RRM | BTM | FT */
+	assert(sta_caps_for_metrics(&tl) != NULL);
+	parse_sta_link_metrics_tlvs(st, 0, &tl);
+	assert(rs[0].metric_caps == 0x3EU);
+	pos = 0U;
+	assert(append_node_clients_json(rs, 2U, zmesh_mono_ms(), g_js, sizeof(g_js), &pos));
+	assert(strstr(g_js, "\"wifi_gen\":6,\"kv_11k\":true,\"kv_11v\":true,\"kv_11r\":true"));
+	ext[7] = 0U;
+	parse_sta_link_metrics_tlvs(st, 0, &tl);
 	ext[7] = 3U;
 	assert(!sta_caps_for_metrics(&tl));
 	ext[7] = 0U;

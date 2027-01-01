@@ -211,6 +211,7 @@ struct zmesh_sta_metric_ir {
 	uint8_t  wifi_gen;
 	bool     rrm_capable;
 	bool     btm_capable;
+	bool     ft_capable;
 };
 
 struct zmesh_node_ir {

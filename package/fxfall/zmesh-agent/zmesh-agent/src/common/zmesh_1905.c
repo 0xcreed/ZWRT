@@ -1444,7 +1444,8 @@ zmesh_err_t zmesh_1905_build_oper_chan_report(uint8_t *buf, size_t cap, size_t *
  * the optional parallel vector and EOM, must fit without fragmentation. */
 static void put_sta_metrics(struct zmesh_cmdu_writer *w,
 			    const struct zmesh_sta_metric_ir *stas, size_t count,
-			    const uint8_t filter[6], size_t *next, uint8_t missing_rcpi)
+			    const uint8_t filter[6], size_t *next, uint8_t missing_rcpi,
+			    bool allow_ft)
 {
 	uint8_t caps[ZMESH_MAX_AGENT_STAS];
 	bool have_caps = false;
@@ -1470,6 +1471,8 @@ static void put_sta_metrics(struct zmesh_cmdu_writer *w,
 			data |= ZMESH_STA_RRM;
 		if (s->btm_capable)
 			data |= ZMESH_STA_BTM;
+		if (allow_ft && s->ft_capable)
+			data |= ZMESH_STA_FT;
 		need = w->len + 3U + sizeof(slm) + 3U;
 		if (need > w->cap)
 			break;
@@ -1498,10 +1501,11 @@ static void put_sta_metrics(struct zmesh_cmdu_writer *w,
 		*next = (i < count) ? (start + i) % count : 0U;
 }
 
-zmesh_err_t zmesh_1905_build_sta_metrics_resp(uint8_t *buf, size_t cap, size_t *out_len,
-					      uint16_t mid,
-					      const struct zmesh_sta_metric_ir *stas,
-					      size_t sta_count, const uint8_t filter[6])
+zmesh_err_t zmesh_1905_build_sta_metrics_resp_ex(uint8_t *buf, size_t cap, size_t *out_len,
+						 uint16_t mid,
+						 const struct zmesh_sta_metric_ir *stas,
+						 size_t sta_count, const uint8_t filter[6],
+						 bool allow_ft)
 {
 	static size_t next_sta;
 	struct zmesh_cmdu_writer w;
@@ -1510,16 +1514,26 @@ zmesh_err_t zmesh_1905_build_sta_metrics_resp(uint8_t *buf, size_t cap, size_t *
 		cap = ZMESH_1905_MTU;
 	zmesh_cmdu_init(&w, buf, cap, ZMESH_CMDU_ASSOC_STA_METRICS_R, mid,
 			ZMESH_1905_FLAG_LAST_FRAG);
-	put_sta_metrics(&w, stas, sta_count, filter, &next_sta, 120U);
+	put_sta_metrics(&w, stas, sta_count, filter, &next_sta, 120U, allow_ft);
 	return zmesh_cmdu_finish(&w, out_len);
 }
 
-zmesh_err_t zmesh_1905_build_ap_metrics_resp(uint8_t *buf, size_t cap, size_t *out_len,
-					     uint16_t mid,
-					     const struct zmesh_radio_ir *radios,
-					     size_t radio_count,
-					     const struct zmesh_sta_metric_ir *stas,
-					     size_t sta_count)
+zmesh_err_t zmesh_1905_build_sta_metrics_resp(uint8_t *buf, size_t cap, size_t *out_len,
+					      uint16_t mid,
+					      const struct zmesh_sta_metric_ir *stas,
+					      size_t sta_count, const uint8_t filter[6])
+{
+	return zmesh_1905_build_sta_metrics_resp_ex(buf, cap, out_len, mid,
+						    stas, sta_count, filter, false);
+}
+
+zmesh_err_t zmesh_1905_build_ap_metrics_resp_ex(uint8_t *buf, size_t cap, size_t *out_len,
+						uint16_t mid,
+						const struct zmesh_radio_ir *radios,
+						size_t radio_count,
+						const struct zmesh_sta_metric_ir *stas,
+						size_t sta_count,
+						bool allow_ft)
 {
 	static size_t next_sta;
 	struct zmesh_cmdu_writer w;
@@ -1556,8 +1570,20 @@ zmesh_err_t zmesh_1905_build_ap_metrics_resp(uint8_t *buf, size_t cap, size_t *o
 		(void)zmesh_cmdu_put_tlv(&w, ZMESH_TLV_AP_METRICS, apm, 13U);
 	}
 
-	put_sta_metrics(&w, stas, sta_count, NULL, &next_sta, 255U);
+	put_sta_metrics(&w, stas, sta_count, NULL, &next_sta, 255U, allow_ft);
 	return zmesh_cmdu_finish(&w, out_len);
+}
+
+zmesh_err_t zmesh_1905_build_ap_metrics_resp(uint8_t *buf, size_t cap, size_t *out_len,
+					     uint16_t mid,
+					     const struct zmesh_radio_ir *radios,
+					     size_t radio_count,
+					     const struct zmesh_sta_metric_ir *stas,
+					     size_t sta_count)
+{
+	return zmesh_1905_build_ap_metrics_resp_ex(buf, cap, out_len, mid,
+						   radios, radio_count,
+						   stas, sta_count, false);
 }
 
 zmesh_err_t zmesh_1905_build_autocfg_search(uint8_t *buf, size_t cap, size_t *out_len,

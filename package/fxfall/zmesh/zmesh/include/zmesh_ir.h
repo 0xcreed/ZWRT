@@ -271,6 +271,7 @@ struct zmesh_client_ir {
 	uint8_t  source_bit;      /* ZMESH_CLI_SRC_* */
 	bool     btm_capable;
 	bool     rrm_capable;
+	bool     ft_capable;
 	uint16_t roam_count;
 };
 

@@ -1038,6 +1038,19 @@ int main(void)
 	/* Clean temporary twin root */
 	(void)snprintf(cleanup_cmd, sizeof(cleanup_cmd), "rm -rf \"%s\"", g_root);
 	(void)system(cleanup_cmd);
+	/* FT AKM selector parser checks */
+	assert(zmesh_qwrt_akm_is_ft("00-0f-ac-3"));
+	assert(zmesh_qwrt_akm_is_ft("00-0f-ac-4"));
+	assert(zmesh_qwrt_akm_is_ft("00-0f-ac-9\n"));
+	assert(zmesh_qwrt_akm_is_ft("00-0F-AC-13"));
+	assert(zmesh_qwrt_akm_is_ft("00-0f-ac-19"));
+	assert(zmesh_qwrt_akm_is_ft("00-0f-ac-22"));
+	assert(zmesh_qwrt_akm_is_ft("00-0f-ac-23"));
+	assert(!zmesh_qwrt_akm_is_ft("00-0f-ac-2"));
+	assert(!zmesh_qwrt_akm_is_ft("00-0f-ac-8"));
+	assert(!zmesh_qwrt_akm_is_ft("00-0f-ac-99"));
+	assert(!zmesh_qwrt_akm_is_ft(""));
+
 	printf("[PASS] All Stage Q2 qwrt-qcom digital-twin & counter-proof tests passed!\n");
 	return 0;
 }
