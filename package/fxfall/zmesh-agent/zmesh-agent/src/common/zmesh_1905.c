@@ -1255,13 +1255,13 @@ static bool radio_has_chan(const struct zmesh_radio_ir *r, uint8_t ch, uint8_t s
 }
 
 /* From the channels, modes and power limit of the radio; unknown: no TLV */
-static void put_radio_caps_live(struct zmesh_cmdu_writer *w, const struct zmesh_radio_ir *r)
+static bool put_radio_caps_live(struct zmesh_cmdu_writer *w, const struct zmesh_radio_ir *r)
 {
 	uint8_t rcap[128];
 	size_t off = 8U, i, k;
 
 	if (r->chans == 0U || r->modes == 0U || r->max_txpower <= 0)
-		return;
+		return false;
 	memset(rcap, 0, sizeof(rcap));
 	memcpy(rcap, r->ruid, 6U);
 	rcap[6] = 4U; /* max BSS */
@@ -1292,8 +1292,10 @@ static void put_radio_caps_live(struct zmesh_cmdu_writer *w, const struct zmesh_
 		}
 		rcap[7]++;
 	}
-	if (rcap[7] > 0U)
-		(void)zmesh_cmdu_put_tlv(w, ZMESH_TLV_AP_RADIO_BASIC_CAPS, rcap, (uint16_t)off);
+	if (rcap[7] == 0U)
+		return false;
+	(void)zmesh_cmdu_put_tlv(w, ZMESH_TLV_AP_RADIO_BASIC_CAPS, rcap, (uint16_t)off);
+	return true;
 }
 
 /* The backend knows neither channels nor power limits: by band and width */
@@ -1348,10 +1350,11 @@ static void put_radio_caps(struct zmesh_cmdu_writer *w, const struct zmesh_radio
 {
 	if (r->aux_iot || zmesh_mac_is_zero(r->ruid))
 		return;
-	if ((r->valid & ZMESH_RV_STATE) != 0U)
-		put_radio_caps_live(w, r);
-	else
-		put_radio_caps_band(w, r);
+	/* Backends without channel map / mode / power limit (e.g. QWRT probing
+	 * iw but no cfg80211tool map) still report band-based capabilities. */
+	if ((r->valid & ZMESH_RV_STATE) != 0U && put_radio_caps_live(w, r))
+		return;
+	put_radio_caps_band(w, r);
 }
 
 zmesh_err_t zmesh_1905_build_ap_cap_report(uint8_t *buf, size_t cap, size_t *out_len,
