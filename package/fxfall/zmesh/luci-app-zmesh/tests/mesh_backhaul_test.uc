@@ -124,4 +124,8 @@ check(n.backhaul_type == 'fttr' && empty(n), 'active FTTR replaces mesh measurem
 onu.online = false;
 n = topology([ a ], sa, onu)[A];
 check(n.backhaul_type == '80211s' && n.mesh_links[0]?.mesh_snr == 37, 'offline ONU retains live wireless path');
+n = topology([ a ], sa, { ...onu, state: 'ONLINE', blocked: true })[A];
+check(n.backhaul_type == '80211s' && n.mesh_links[0]?.mesh_snr == 37 &&
+	!n.fttr_merged && !n.blocked && !n.fttr_sn && n.onu_rx_dbm == null,
+	'explicit offline flag protects mesh telemetry and isolation from stale optical state');
 exit(fails ? 1 : 0);
