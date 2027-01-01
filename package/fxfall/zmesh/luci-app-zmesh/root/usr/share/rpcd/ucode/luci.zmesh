@@ -4180,15 +4180,104 @@ const methods = {
 				else
 					uci.delete('zmesh', 'global', 'band_5g_htmode');
 			}
+			let has_ac_profiles = false;
+			let primary_ac_id = (uci.get('zmesh', 'corp_main') == 'wlan_profile') ? 'corp_main' : null;
+			uci.foreach('zmesh', 'wlan_profile', (s) => {
+				has_ac_profiles = true;
+				if (!primary_ac_id && clean_text(s.kind || 'primary', 16) == 'primary' && (+(s.vlan_id || 0) == 0))
+					primary_ac_id = s['.name'];
+			});
+			if (has_ac_profiles && primary_ac_id) {
+				const sync_grp_bind = (pid, want_bound) => {
+					const gids = [];
+					uci.foreach('zmesh', 'ap_group', (gs) => push(gids, gs['.name']));
+					for (let gid in gids) {
+						const cur = uci.get('zmesh', gid, 'profiles');
+						if (cur == null)
+							continue;
+						let lst = (type(cur) == 'array') ? [ ...cur ] : split('' + cur, /[ \t]+/);
+						lst = filter(lst, (x) => length(x) > 0);
+						if (want_bound) {
+							if ((primary_ac_id in lst) && !(pid in lst)) {
+								push(lst, pid);
+								uci.set('zmesh', gid, 'profiles', lst);
+							}
+						} else if (pid in lst) {
+							lst = filter(lst, (x) => x != pid);
+							uci.set('zmesh', gid, 'profiles', lst);
+						}
+					}
+				};
+				const base_r11k = uci.get('zmesh', primary_ac_id, 'roam_11k') ?? uci.get('zmesh', 'global', 'roam_11k') ?? '1';
+				const base_r11v = uci.get('zmesh', primary_ac_id, 'roam_11v') ?? uci.get('zmesh', 'global', 'roam_11v') ?? '1';
+				const base_r11r = uci.get('zmesh', primary_ac_id, 'roam_11r') ?? uci.get('zmesh', 'global', 'roam_11r') ?? 'auto';
+				const base_l2 = uci.get('zmesh', primary_ac_id, 'l2_isolate') ?? '0';
+				const hid_s = p.hidden ? '1' : '0';
+
+				uci.set('zmesh', primary_ac_id, 'ssid', ssid);
+				uci.set('zmesh', primary_ac_id, 'encryption', enc);
+				if (enc != 'none' && length(key) > 0)
+					uci.set('zmesh', primary_ac_id, 'passphrase', key);
+				else
+					uci.delete('zmesh', primary_ac_id, 'passphrase');
+				uci.set('zmesh', primary_ac_id, 'hidden', hid_s);
+				uci.set('zmesh', primary_ac_id, 'bands', sc ? '2g 5g 5gh 6g' : '2g');
+
+				const upsert_split_primary = (pid, p_ssid, p_enc, p_key, p_bands) => {
+					if (!uci.get('zmesh', pid))
+						uci.set('zmesh', pid, 'wlan_profile');
+					uci.set('zmesh', pid, 'enabled', '1');
+					uci.set('zmesh', pid, 'ssid', p_ssid);
+					uci.set('zmesh', pid, 'encryption', p_enc);
+					if (p_enc != 'none' && length(p_key) > 0)
+						uci.set('zmesh', pid, 'passphrase', p_key);
+					else
+						uci.delete('zmesh', pid, 'passphrase');
+					uci.set('zmesh', pid, 'vlan_id', '0');
+					uci.set('zmesh', pid, 'bands', p_bands);
+					uci.set('zmesh', pid, 'hidden', hid_s);
+					uci.set('zmesh', pid, 'l2_isolate', '' + base_l2);
+					uci.set('zmesh', pid, 'roam_11k', '' + base_r11k);
+					uci.set('zmesh', pid, 'roam_11v', '' + base_r11v);
+					uci.set('zmesh', pid, 'roam_11r', '' + base_r11r);
+					uci.set('zmesh', pid, 'kind', 'primary');
+					sync_grp_bind(pid, true);
+				};
+				const drop_split_primary = (pid) => {
+					if (uci.get('zmesh', pid) == 'wlan_profile' && clean_text(uci.get('zmesh', pid, 'kind') || '', 16) == 'primary') {
+						uci.delete('zmesh', pid);
+						sync_grp_bind(pid, false);
+					}
+				};
+
+				if (!sc) {
+					upsert_split_primary('corp_5g', ssid_5g, enc_5g, key_5g, length(ssid_5gh) > 0 ? '5g' : '5g 5gh 6g');
+					if (length(ssid_5gh) > 0)
+						upsert_split_primary('corp_5gh', ssid_5gh, enc_5gh, key_5gh, '5gh 6g');
+					else
+						drop_split_primary('corp_5gh');
+				} else {
+					drop_split_primary('corp_5g');
+					drop_split_primary('corp_5gh');
+				}
+			}
+
 			if (!uci.commit('zmesh'))
 				return { ok: false, error: 'Mesh 设置保存失败' };
 			if (resume)
 				clear_legacy_user_disabled();
 			if (reset_guest && access('/var/run/zmesh/guest-end'))
 				unlink('/var/run/zmesh/guest-end');
+			if (has_ac_profiles && want_en && getenv('ZMESH_DRY_RUN') != '1' && access('/usr/libexec/zmesh/zmesh-compile-cfg'))
+				system('/usr/libexec/zmesh/zmesh-compile-cfg >/dev/null 2>&1');
 			if (want_en)
 				sync_local_wifi(true);
 			const running = ensure_zmeshd(want_en, want_en, ssid);
+			if (has_ac_profiles && want_en) {
+				const rec = call_ctl([ 'reconcile', '--reload' ]);
+				if (!rec.ok && getenv('ZMESH_DRY_RUN') != '1' && access('/usr/libexec/zmesh/apply-local-ac'))
+					system('/usr/libexec/zmesh/apply-local-ac >/dev/null 2>&1');
+			}
 			sched_reload();
 			if (want_en && role != 'agent') {
 				const ht_vals = {};
@@ -5562,6 +5651,33 @@ const methods = {
 					kind: 'primary',
 					synthesized: true
 				});
+				if (!smart) {
+					const sfx = clean_text(g.essid_suffix || '-5G', 12) || '-5G';
+					const s5 = clean_text(g.ssid_5g || '', 32) || (substr(clean_text(g.ssid, 32), 0, 32 - length(sfx)) + sfx);
+					const e5 = clean_text(g.encryption_5g || g.encryption || 'sae-mixed', 24);
+					const pw5 = (e5 == 'none') ? '' : ('' + (g.passphrase_5g ?? g.key_5g ?? pw));
+					const s5h = clean_text(g.ssid_5gh || '', 32);
+					push(uci_profiles, {
+						id: 'corp_5g',
+						enabled: true,
+						ssid: s5,
+						has_passphrase: length(pw5) > 0,
+						encryption: e5,
+						vlan_id: 0,
+						bands: length(s5h) > 0 ? '5g' : '5g 5gh 6g',
+						hidden: opt_bool(g, 'hidden', null, false),
+						l2_isolate: false,
+						roam_11k: opt_bool(g, 'roam_11k', null, true),
+						roam_11v: opt_bool(g, 'roam_11v', null, true),
+						roam_11r: clean_text(g.roam_11r || 'auto', 12),
+						up_limit_kbps: 0,
+						down_limit_kbps: 0,
+						auto_subnet: false,
+						subnet_cidr: '',
+						kind: 'primary',
+						synthesized: true
+					});
+				}
 			}
 
 			const prof_ids = map(uci_profiles, (p) => p.id);
